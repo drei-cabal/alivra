@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "Alivra",
+    "slug": "alivra",
+    "version": "1.0.0",
+    "icon": "./assets/icon.png",
+    "platforms": [
+      "android"
+    ],
+    "android": {
+      "package": "app.alivra.budget",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#FCE4ED",
+        "foregroundImage": "./assets/foreground.png"
+      },
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite"
+    ],
+    "updates": {
+      "enabled": false
+    },
+    "scheme": "app.alivra.budget"
+  }
+}

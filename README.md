@@ -1,0 +1,49 @@
+# Alivra
+
+An offline Android budget tracker for Philippine pesos. Start with an empty ledger, add an account and enter its opening balance. Use **New transaction** to record activity. No account registration or server is required.
+
+## What you can track
+
+- Manage accounts, income, expenses, transfers, loans and repayments.
+- Set budgets and savings goals, schedule recurring entries and review spending by category.
+- Search transaction history, exchange CSV records and move the full ledger using backups.
+
+Alivra stores amounts in integer centavos and calculates balances from ledger movements. Transfers, opening balances, adjustments and loan principal stay out of income and spending totals.
+
+## Install and update
+
+Open **Releases** and select a version. Download the signed APK and its checksum when available. Follow [the verification guide](DEPLOYMENT.md) before opening the APK on Android. Both ARM64 and x86_64 are supported. Allow installation from your file manager only as needed.
+
+To update, save a private backup under **More → Data → Save backup** and install the newer signed APK over the existing app. Uninstalling can erase your records. Restoring a full backup replaces the current ledger. Check the preview before confirming.
+
+## Privacy
+
+Data stays in local SQLite storage. On Android 11 or later the optional lock accepts the device PIN, pattern or password. It does not encrypt SQLite or exported files. Keep backups and CSV files private. Never post financial records or screenshots with personal details in an issue.
+
+## Run locally
+
+Use Node.js 24, npm 11, JDK 17 and the Android SDK with platform 37, build tools 37.0.0, NDK 27.1.12297006 and CMake 3.22.1. Set JAVA_HOME and ANDROID_HOME to your local installations. No application secrets or environment file are required.
+
+From PowerShell in the repository root, start a disposable Android emulator and run the following commands.
+
+~~~powershell
+. ./scripts/android-env.ps1
+npm.cmd ci
+node node_modules/expo/bin/cli prebuild --platform android --no-install
+npm.cmd run android
+~~~
+
+Use a native build for the local credential module. For a standalone test APK run ./scripts/test-build.ps1 in PowerShell. It uses a development certificate and cannot update an official installation. Keep test data synthetic.
+
+## Architecture and checks
+
+Expo SDK 58, React Native, React and TypeScript power the interface. Expo Router loads routes from src/app. Screens live in src/screens. The src/ledger directory contains SQLite migrations, validation, calculations and file exchange. The Kotlin module in modules/device-credential implements Android screen authentication. The root android directory is generated.
+
+~~~powershell
+npm.cmd run typecheck
+npm.cmd test
+node node_modules/expo/bin/cli install --check
+npm.cmd run bundle -- --max-workers 2
+~~~
+
+Tests cover SQLite constraints and transactions, ledger calculations and screen behavior. See [release maintenance](DEPLOYMENT.md) for device checks and distribution.

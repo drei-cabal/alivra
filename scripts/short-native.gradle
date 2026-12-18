@@ -1,0 +1,20 @@
+// Keep Ninja object paths short on Windows without modifying dependencies.
+gradle.beforeProject { project ->
+    ['com.android.application', 'com.android.library'].each { pluginId ->
+        project.pluginManager.withPlugin(pluginId) {
+            project.androidComponents.finalizeDsl { android ->
+                if (System.getProperty('os.name').contains('Windows') && (project.name == "app" || android.externalNativeBuild.cmake.path != null)) {
+                    def base = new File(System.getenv('LOCALAPPDATA'), 'bt-cxx/' + Integer.toHexString(project.rootDir.path.hashCode()))
+                    def shortened = ['app':'a', 'react-native-reanimated':'r','react-native-gesture-handler':'g']
+                    if (gradle.startParameter.taskNames.any { it.contains("Release") }) {
+                        shortened.putAll(['react-native-worklets':'w','react-native-screens':'s','expo-modules-core':'e'])
+                    }
+                    def shortName = shortened[project.name]
+                    if (shortName) base = new File(System.getProperty('user.home'), '.bc/' + Integer.toHexString(project.rootDir.path.hashCode()))
+                    android.externalNativeBuild.cmake.buildStagingDirectory = new File(base, shortName ?: project.name)
+                    android.defaultConfig.externalNativeBuild.cmake.arguments.addAll([("-DCMAKE_OBJECT_PATH_MAX=" + (shortName ? 245 : 185)).toString(), '-DCMAKE_JOB_POOLS=compile=2', '-DCMAKE_JOB_POOL_COMPILE=compile'])
+                }
+            }
+        }
+    }
+}

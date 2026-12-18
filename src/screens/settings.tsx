@@ -1,0 +1,258 @@
+import React from 'react';
+import { Alert, Platform, View } from 'react-native';
+import { Directory, File } from 'expo-file-system';
+import { empty, Prefs } from '../ledger/model';
+import { backup, fromCsv, restore, toCsv } from '../ledger/exchange';
+import {
+  accents,
+  Action,
+  Card,
+  Choices,
+  confirm,
+  Glyph,
+  Heading,
+  Label,
+  Line,
+  options,
+  Page,
+  s,
+  SymbolIcon,
+  Tap,
+  useApp,
+} from './ui';
+
+export function More() {
+  const { go } = useApp();
+  return (
+    <Card>
+      {(
+        [
+          ['Analytics', 'chart-box-outline', 'Spending and cash flow'],
+          ['Categories', 'shape-outline', 'Organize income and spending'],
+          ['Preferences', 'tune', 'Appearance, navigation and privacy'],
+          ['Data', 'folder-outline', 'CSV, backups and restore'],
+        ] as [Page, Glyph, string][]
+      ).map(([name, icon, sub]) => (
+        <Line key={name} title={name} sub={sub} icon={icon} onPress={() => go(name)} />
+      ))}
+    </Card>
+  );
+}
+
+function Toggle({ title, on, flip, sub }: { title: string; on: boolean; flip: () => void; sub?: string }) {
+  const { t } = useApp();
+  return (
+    <Line title={title} sub={sub} onPress={flip}>
+      <Label bold color={on ? t.accent : t.muted}>
+        {on ? 'On' : 'Off'}
+      </Label>
+    </Line>
+  );
+}
+function Order({ group }: { group: 'widgets' | 'tabs' }) {
+  const { d, prefs } = useApp();
+  const p = d.prefs;
+  const items = p[group];
+  const move = (i: number, step: number) => {
+    const list = [...items];
+    const [item] = list.splice(i, 1);
+    list.splice(i + step, 0, item!);
+    prefs({ [group]: list });
+  };
+  return (
+    <Card>
+      <Heading title={group === 'tabs' ? 'Navigation' : 'Dashboard widgets'} />
+      {items.map((text, i) => {
+        const hidden = p.disabled.some((x) => x === text);
+        return (
+          <View key={text} style={s.row}>
+            <Label style={s.grow} bold>
+              {text}
+            </Label>
+            {group === 'widgets' && (
+              <Tap
+                label={(hidden ? 'Show ' : 'Hide ') + text}
+                style={{ width: 40, alignItems: 'center' }}
+                onPress={() =>
+                  prefs({
+                    disabled: hidden
+                      ? p.disabled.filter((x) => x !== text)
+                      : [...p.disabled, p.widgets[i]!],
+                  })
+                }
+              >
+                <SymbolIcon name={hidden ? 'eye-off-outline' : 'eye-outline'} />
+              </Tap>
+            )}
+            {[-1, 1].map((step) => (
+              <Tap
+                key={step}
+                label={'Move ' + text + (step < 0 ? ' up' : ' down')}
+                disabled={!items[i + step]}
+                style={{ width: 42, alignItems: 'center' }}
+                onPress={() => move(i, step)}
+              >
+                <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
+              </Tap>
+            ))}
+          </View>
+        );
+      })}
+    </Card>
+  );
+}
+
+export function Preferences() {
+  const { d, prefs, authenticate } = useApp();
+  const p = d.prefs;
+  return (
+    <>
+      <Card>
+        <Choices
+          title="Theme"
+          value={p.theme}
+          options={options(['Light', 'Dark', 'System'])}
+          set={(x) => prefs({ theme: x as Prefs['theme'] })}
+        />
+        <Choices
+          title="Accent"
+          value={p.accent}
+          options={options(Object.keys(accents))}
+          set={(x) => prefs({ accent: x as Prefs['accent'] })}
+        />
+        <Toggle title="Compact spacing" on={p.compact} flip={() => prefs({ compact: !p.compact })} />
+      </Card>
+      <Card>
+        <Toggle title="Hide amounts" on={p.hidden} flip={() => prefs({ hidden: !p.hidden })} />
+        {Number(Platform.Version) >= 30 ? <Toggle
+          title="Device lock"
+          sub="Require your Android PIN, pattern or password when you return. This does not encrypt the database."
+          on={p.lock}
+          flip={async () => {
+            if (await authenticate()) prefs({ lock: !p.lock });
+            else
+              Alert.alert(
+                'Authentication required',
+                'Confirm your Android PIN, pattern or password. Set one in Android settings if needed.',
+              );
+          }}
+        /> : <Label muted>Device lock requires Android 11 or newer.</Label>}
+        <Toggle
+          title="Automatic posting"
+          sub="Post all due occurrences when opening the app, including overdue ones."
+          on={p.auto}
+          flip={() =>
+            p.auto
+              ? prefs({ auto: false })
+              : confirm(
+                  'Enable automatic posting?',
+                  'This will record all missed payments for active schedules.',
+                  () => prefs({ auto: true }),
+                  'Enable',
+                )
+          }
+        />
+      </Card>
+      <Order group="widgets" />
+      <Order group="tabs" />
+    </>
+  );
+}
+
+export function Files() {
+  const { d, change, authenticate, busy } = useApp();
+  async function transfer(mode: 'backup' | 'restore' | 'export' | 'import') {
+    try {
+      if (d.prefs.lock && !(await authenticate())) return;
+      if (mode === 'backup' || mode === 'export') {
+        const json = mode === 'backup';
+        const body = json ? backup(d) : toCsv(d);
+        const dir = await Directory.pickDirectoryAsync();
+        const file = dir.createFile(
+          'budget-' + Date.now() + (json ? '.json' : '.csv'),
+          json ? 'application/json' : 'text/csv',
+        );
+        await file.write(body);
+        if ((await file.text()) !== body)
+          throw Error('Read-back verification failed. Keep your previous backup.');
+        Alert.alert('Saved and verified', file.name);
+        return;
+      }
+      const picked = await File.pickFileAsync({});
+      if (picked.canceled) return;
+      const text = await picked.result.text();
+      const replace = mode === 'restore';
+      const data = replace ? restore(text) : fromCsv(d, text);
+      const count = data.ledger.length - (replace ? 0 : d.ledger.length);
+      const commit = async () => {
+        if (replace && data.prefs.lock && !(await authenticate())) {
+          Alert.alert('Restore canceled', 'This backup requires an Android 11 or newer PIN, pattern or password.');
+          return;
+        }
+        if (await change(() => {}, data))
+          Alert.alert('Saved', count + (count === 1 ? ' record ' : ' records ') + (replace ? 'restored.' : 'added.'));
+      };
+      confirm(
+        replace ? 'Replace all local data?' : 'Append CSV rows?',
+        replace
+          ? `Accounts: ${data.accounts.length} · Entries: ${count}\nCurrent records and settings will be replaced.`
+          : `${count} validated ${count === 1 ? 'row' : 'rows'}. Importing a file twice can duplicate entries.`,
+        commit,
+        replace ? 'Restore' : 'Import',
+      );
+    } catch (e) {
+      Alert.alert(
+        'File operation stopped',
+        e instanceof SyntaxError ? 'Invalid JSON file.' : (e as Error).message,
+      );
+    }
+  }
+  return (
+    <>
+      <Card>
+        <Heading title="Full backup" />
+        <Label muted>
+          Save records and preferences as versioned JSON. Exports are readable files. Choose a private
+          folder.
+        </Label>
+        <Action
+          title="Save backup"
+          primary
+          icon="download"
+          disabled={busy}
+          onPress={() => transfer('backup')}
+        />
+        <Action title="Restore backup" icon="restore" disabled={busy} onPress={() => transfer('restore')} />
+      </Card>
+      <Card>
+        <Heading title="Transaction CSV" />
+        <Label muted>
+          Use the exported headers and YYYY-MM-DD dates. Match active account and category names. Linked
+          repayments need an existing loan. Use a full backup to move between devices.
+        </Label>
+        <Action
+          title="Export CSV"
+          icon="file-delimited-outline"
+          disabled={busy}
+          onPress={() => transfer('export')}
+        />
+        <Action title="Import CSV" icon="upload" disabled={busy} onPress={() => transfer('import')} />
+      </Card>
+      <Action
+        danger
+        title="Reset local data"
+        disabled={busy}
+        onPress={() =>
+          confirm(
+            'Erase all local data?',
+            'All accounts, categories, entries, plans and settings will be erased. Save a backup first.',
+            async () => {
+              if (!d.prefs.lock || (await authenticate())) await change(() => {}, empty());
+            },
+            'Erase all',
+          )
+        }
+      />
+    </>
+  );
+}

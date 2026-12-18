@@ -1,0 +1,139 @@
+import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { Alert, Platform } from 'react-native';
+import { confirmCredential } from '../modules/device-credential';
+import { defaults } from '../src/ledger/model';
+import Workspace from '../src/screens/workspace';
+import { schema } from '../src/ledger/schema';
+import { load, migration2 } from '../src/ledger/storage';
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+let mockDb: SQLiteDatabase;
+jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
+jest.mock('../modules/device-credential', () => ({ confirmCredential: jest.fn() }));
+jest.mock('expo-file-system', () => ({}), { virtual: true });
+jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => () => null, { virtual: true });
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 }),
+}));
+
+it('keeps a locked ledger hidden on cancellation or native failure until a credential succeeds', async () => {
+  const version = Object.getOwnPropertyDescriptor(Platform, 'Version')!;
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const confirm = jest.mocked(confirmCredential);
+  confirm.mockResolvedValueOnce(false).mockRejectedValueOnce(Error('Unavailable')).mockResolvedValueOnce(true);
+  mockDb = {
+    getAllAsync: async () => [],
+    getFirstAsync: async () => ({ value: JSON.stringify({ ...defaults, lock: true }) }),
+  } as unknown as SQLiteDatabase;
+  try {
+    Object.defineProperty(Platform, 'Version', { configurable: true, value: 36 });
+    await render(<Workspace />);
+    const unlock = await screen.findByText('Unlock records');
+    for (let i = 1; i <= 2; i++) {
+      await fireEvent.press(unlock);
+      await waitFor(() => expect(alert).toHaveBeenCalledTimes(i));
+      expect(screen.queryByText('Total balance')).toBeNull();
+    }
+    await fireEvent.press(unlock);
+    expect(await screen.findByText('Total balance')).toBeTruthy();
+    expect(confirm).toHaveBeenCalledTimes(3);
+  } finally {
+    Object.defineProperty(Platform, 'Version', version);
+    alert.mockRestore();
+  }
+});
+
+it('preserves a locked ledger on older Android without requesting a mixed-mode fallback', async () => {
+  const version = Object.getOwnPropertyDescriptor(Platform, 'Version')!;
+  const confirm = jest.mocked(confirmCredential).mockClear();
+  mockDb = {
+    getAllAsync: async () => [],
+    getFirstAsync: async () => ({ value: JSON.stringify({ ...defaults, lock: true }) }),
+  } as unknown as SQLiteDatabase;
+  try {
+    Object.defineProperty(Platform, 'Version', { configurable: true, value: 29 });
+    await render(<Workspace />);
+    expect(await screen.findByText(/requires Android 11/)).toBeTruthy();
+    expect(screen.queryByText('Total balance')).toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(Platform, 'Version', version);
+  }
+});
+
+it('creates a cash account, records an expense and persists appearance on restart', async () => {
+  const sqlite = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(':memory:');
+  sqlite.exec(schema + migration2);
+  mockDb = {
+    execAsync: async (s: string) => sqlite.exec(s),
+    getFirstAsync: async (s: string) => sqlite.prepare(s).get(),
+    getAllAsync: async (s: string) => sqlite.prepare(s).all(),
+    runAsync: async (s: string, p: any) => sqlite.prepare(s).run(...(Array.isArray(p) ? p : [p])),
+    withTransactionAsync: async (fn: () => Promise<void>) => {
+      sqlite.exec('BEGIN');
+      try {
+        await fn();
+        sqlite.exec('COMMIT');
+      } catch (e) {
+        sqlite.exec('ROLLBACK');
+        throw e;
+      }
+    },
+  } as unknown as SQLiteDatabase;
+  const tap = async (label: string) => fireEvent.press(await screen.findByText(label));
+  const input = async (label: string, text: string) =>
+    fireEvent.changeText(await screen.findByLabelText(label), text);
+  try {
+    const ui = await render(<Workspace />);
+    await tap('Add your first account');
+    await input('Name', 'Pocket');
+    await input('Opening balance (optional) · PHP', '100.01');
+    await tap('Save');
+    expect(await screen.findAllByText('₱100.01')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('New transaction'));
+    await input('Amount · PHP', '20.10');
+    await tap('Dining');
+    await tap('Save');
+    expect(await screen.findByText('₱79.91')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Plans'));
+    await tap('Budgets · 0');
+    await tap('New budget');
+    await input('Name', 'Eating out');
+    await input('Spending limit · PHP', '15');
+    await tap('Dining');
+    await tap('Save');
+    expect(await screen.findByText('Over')).toBeTruthy();
+    expect(await screen.findByText('₱5.10')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Plans'));
+    await tap('Savings · 0');
+    await tap('New savings goal');
+    await input('Name', 'Train ticket');
+    await input('Target · PHP', '70');
+    await tap('Save');
+    await tap('Contribute');
+    await input('Amount · PHP', '10');
+    await tap('Save');
+    expect(await screen.findByText('₱60.00')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Plans'));
+    await tap('Loans · 0');
+    await tap('New loan');
+    await input('Person or organization', 'Sample');
+    await input('Principal · PHP', '20');
+    await tap('Save');
+    await tap('Record repayment');
+    await input('Amount · PHP', '20');
+    await tap('Save');
+    expect(await screen.findByText('Settled')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Preferences'));
+    await tap('Mint');
+    await waitFor(async () => expect((await load(mockDb)).prefs.accent).toBe('Mint'));
+    await ui.unmount();
+    await render(<Workspace />);
+    expect(await screen.findByText('₱79.91')).toBeTruthy();
+    const data = await load(mockDb);
+    expect(data.ledger.map((e) => e.centavos)).toEqual([10001, 2010, 2000, 2000]);
+    expect(data.ledger[1]?.category_id).toBe(2);
+  } finally {
+    sqlite.close();
+  }
+}, 45000);
