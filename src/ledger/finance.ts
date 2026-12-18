@@ -3,6 +3,7 @@ import { Data, Entry, Rule, entry, nextId, keys, requireThat } from './model';
 
 export const flows = (e: Entry) => e.kind === 'income' || e.kind === 'expense';
 export function delta(e: Entry, account?: number) {
+  if (e.account_id === null) return 0;
   if (e.kind === 'transfer')
     return !account
       ? 0
@@ -95,6 +96,20 @@ export function validate(d: Data) {
     requireThat(Number.isSafeInteger(reserved), 'Invalid allocation total.');
   }
   const accounts = new Set(d.accounts.map((a) => a.id));
+  const assigned = new Set<number>();
+  const names = new Set(['all accounts', 'uncategorized']);
+  const libraries = new Set<number>();
+  for (const group of d.prefs.libraries) {
+    const name = group.name.trim().toLowerCase();
+    requireThat(!names.has(name) && !libraries.has(group.id), 'Choose a unique category name.');
+    names.add(name);
+    libraries.add(group.id);
+    for (const member of group.members) {
+      requireThat(accounts.has(member) && !assigned.has(member), 'Invalid account category.');
+      assigned.add(member);
+    }
+  }
+  requireThat(d.prefs.excluded.every(id => accounts.has(id)), 'Invalid dashboard account.');
   const cats = new Map(d.categories.map((c) => [c.id, c]));
   const checkCategory = (id: number | null, kind: string) => {
     if (id !== null) requireThat(cats.get(id)?.type === kind, 'Select a matching category.');
@@ -132,7 +147,8 @@ export function validate(d: Data) {
   const sums = new Map<string, number>();
   const add = (key: string, n: number) => sums.set(key, total([sums.get(key) ?? 0, n]));
   for (const e of d.ledger) {
-    requireThat(accounts.has(e.account_id), 'Account not found.');
+    requireThat(e.account_id === null ? ['borrow','lend','repay','collect'].includes(e.kind)
+      : accounts.has(e.account_id), 'Select an account.');
     requireThat(
       e.centavos > 0 || ['adjustment', 'opening'].includes(e.kind),
       'Expected a positive amount.',
@@ -144,7 +160,7 @@ export function validate(d: Data) {
       'Select two different accounts for a transfer.',
     );
     checkCategory(e.category_id, e.kind);
-    if (e.kind === 'opening') {
+    if (e.kind === 'opening' && e.account_id !== null) {
       requireThat(!openings.has(e.account_id), 'Only one opening entry is allowed per account.');
       openings.add(e.account_id);
     }
@@ -168,6 +184,8 @@ export function validate(d: Data) {
     const principal = rows.find((e) => e.kind === debt.side);
     requireThat(principal, 'Loan needs a principal entry.');
     requireThat(!debt.due || debt.due >= principal.day, 'Due date precedes principal.');
+    requireThat(rows.every(e => (e.account_id === null) === (principal.account_id === null)),
+      'Principal and payments must both be linked or both be unlinked.');
     const payment = debt.side === 'borrow' ? 'repay' : 'collect';
     requireThat(
       rows.every((e) => e === principal || (e.kind === payment && e.day >= principal.day)),

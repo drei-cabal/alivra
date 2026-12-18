@@ -1,18 +1,20 @@
+import { checkBalances } from './balances';
 import Papa from 'papaparse';
 import { Data, decode, entry, nextId, requireThat } from './model';
 import { decimal, parseAmount } from './money';
 import { validate } from './finance';
 
 export function backup(d: Data) {
-  return JSON.stringify({ format: 'local-budget', version: 2, currency: 'PHP', data: d });
+  return JSON.stringify({ format: 'local-budget', version: 3, currency: 'PHP', data: d });
 }
 export function restore(text: string) {
   const value = JSON.parse(text.replace(/^\uFEFF/, ''));
   requireThat(
-    value?.format === 'local-budget' && value.version === 2 && value.currency === 'PHP',
+    value?.format === 'local-budget' && [2, 3].includes(value.version) && value.currency === 'PHP',
     'Unsupported backup format or currency.',
   );
   const d = decode(value.data);
+  if (value.version === 2) for (const a of d.accounts) a.archived = 0;
   validate(d);
   return d;
 }
@@ -43,7 +45,7 @@ export function toCsv(d: Data) {
       e.day,
       e.kind,
       decimal(e.centavos),
-      safe(accounts.get(e.account_id)!),
+      safe(accounts.get(e.account_id ?? 0) ?? ''),
       safe(accounts.get(e.destination_id ?? 0) ?? ''),
       safe(cats.get(e.category_id ?? 0) ?? ''),
       safe(e.note),
@@ -87,7 +89,7 @@ export function fromCsv(d: Data, text: string) {
           day,
           kind: kind as Data['ledger'][number]['kind'],
           centavos: parseAmount(value, true),
-          account_id: lookup(out.accounts, account),
+          account_id: account ? lookup(out.accounts, account) : null,
           destination_id: destination ? lookup(out.accounts, destination) : null,
           category_id: category
             ? lookup(
@@ -106,5 +108,6 @@ export function fromCsv(d: Data, text: string) {
   }
   const checked = decode(out);
   validate(checked);
+  checkBalances(d, checked);
   return checked;
 }

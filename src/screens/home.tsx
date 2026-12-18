@@ -1,7 +1,8 @@
 import React from 'react';
 import { View } from 'react-native';
 import { range } from '../ledger/calendar';
-import { balance, recentEntries, report } from '../ledger/finance';
+import { dashboardTotal } from '../ledger/balances';
+import { recentEntries, report } from '../ledger/finance';
 import { Activity } from './activity';
 import { Progress, Schedule, schedules } from './plans';
 import { Card, Heading, Label, Line, Money, s, SymbolIcon, Tap, useApp } from './ui';
@@ -35,10 +36,10 @@ export function Home() {
                       <SymbolIcon name={p.hidden ? 'eye-off-outline' : 'eye-outline'} />
                     </Tap>
                   </View>
-                  <Money value={balance(d, today)} size={36} />
+                  <Money value={dashboardTotal(d, today)} size={36} />
                   <View style={s.between}>
                     <Label muted size={13}>
-                      PHP · All accounts
+                      {p.excluded.length ? 'PHP · Included accounts' : 'PHP · All accounts'}
                     </Label>
                     <Tap onPress={() => go('Accounts')}>
                       <View style={s.row}>

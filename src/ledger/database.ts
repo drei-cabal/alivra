@@ -1,4 +1,4 @@
-import { migration2 } from './storage';
+import { migration2, migration3 } from './storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { schema, summarySql } from './schema';
 
@@ -7,9 +7,10 @@ export async function initialize(db: SQLiteDatabase) {
   // Provider initialization finishes before any screen gets this connection.
   await db.withTransactionAsync(async () => {
     const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-    if (!row || row.user_version > 2) throw new Error('Unsupported database version');
+    if (!row || row.user_version > 3) throw new Error('Unsupported database version');
     if (row.user_version === 0) await db.execAsync(schema);
     if (row.user_version < 2) await db.execAsync(migration2);
+    if (row.user_version < 3) await db.execAsync(migration3);
   });
 }
 

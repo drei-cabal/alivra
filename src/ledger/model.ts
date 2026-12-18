@@ -81,6 +81,7 @@ export const tables = {
   ledger: z.strictObject({
     ...item,
     ...details,
+    account_id: id.nullable(),
     day,
     kind: z.enum([
       'income',
@@ -108,6 +109,9 @@ export const preferences = z.strictObject({
   accent: z.enum(['Rose', 'Lilac', 'Mint', 'Sky', 'Peach']),
   compact: z.boolean(),
   hidden: z.boolean(),
+  accountsHidden: z.boolean().optional(),
+  libraries: z.array(z.strictObject({ id, name, members: z.array(id) })).default([]),
+  excluded: z.array(id).default([]),
   auto: z.boolean(),
   lock: z.boolean(),
   widgets: permutation(widgets),
@@ -126,6 +130,9 @@ export const defaults: Prefs = {
   accent: 'Rose',
   compact: false,
   hidden: false,
+  accountsHidden: false,
+  libraries: [],
+  excluded: [],
   auto: false,
   lock: false,
   widgets: [...widgets],
@@ -182,5 +189,6 @@ export function decode(value: unknown): Data {
   const prefs = preferences.safeParse(source.prefs);
   requireThat(prefs.success, 'Invalid preferences.');
   data.prefs = prefs.data;
+  data.prefs.accountsHidden ??= data.prefs.hidden;
   return data;
 }

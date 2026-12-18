@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Entry } from '../ledger/model';
 import { range, validDay } from '../ledger/calendar';
-import { balance, delta, report, total } from '../ledger/finance';
+import { balance, delta, report } from '../ledger/finance';
 import {
   Action,
   Card,
@@ -23,18 +23,20 @@ import {
 
 export function Activity({ row: e }: { row: Entry }) {
   const { d, t, edit } = useApp();
-  const a = d.accounts.find((x) => x.id === e.account_id)!;
+  const a = d.accounts.find((x) => x.id === e.account_id);
   const cat = d.categories.find((x) => x.id === e.category_id);
   const loan = d.debts.find((x) => x.id === e.debt_id);
   const dest = d.accounts.find((x) => x.id === e.destination_id);
   const title = e.note || cat?.name || loan?.name || e.kind.charAt(0).toUpperCase() + e.kind.slice(1);
-  const amount = delta(e);
+  const amount = e.account_id === null ? e.centavos : delta(e);
   return (
     <Line
-      icon={cat?.icon ?? (dest ? 'swap-horizontal' : loan ? 'hand-coin' : a.icon)}
-      color={cat?.color ?? a.color}
+      icon={cat?.icon ?? (dest ? 'swap-horizontal' : loan ? 'hand-coin' : (a?.icon ?? 'wallet'))}
+      color={cat?.color ?? a?.color}
       title={title}
-      sub={[a.name + (dest ? ' → ' + dest.name : ''), e.kind, e.day, e.tags].filter(Boolean).join(' · ')}
+      sub={[(a?.name ?? 'No account') + (dest ? ' → ' + dest.name : ''), e.kind, e.day, e.tags]
+        .filter(Boolean)
+        .join(' · ')}
       onPress={() =>
         ['borrow', 'lend'].includes(e.kind)
           ? edit({ table: 'debts', id: e.debt_id! })
@@ -91,11 +93,7 @@ export function History({ account }: { account?: number }) {
     <>
       <Field title="Search" value={q} set={search} placeholder="Note, category, tag or account" />
       <View style={s.between}>
-        <Action
-          title={show ? 'Hide filters' : 'Filters & sort'}
-          icon="tune"
-          onPress={() => toggle(!show)}
-        />
+        <Action title={show ? 'Hide filters' : 'Filters & sort'} icon="tune" onPress={() => toggle(!show)} />
         <Action title="New entry" primary icon="plus" onPress={() => edit({ table: 'ledger', account })} />
       </View>
       {show && (
@@ -140,7 +138,9 @@ export function History({ account }: { account?: number }) {
         <Label color={t.bad}>Check the filter dates.</Label>
       ) : (
         <Card>
-          <Label muted>{rows.length} {rows.length === 1 ? 'record' : 'records'}</Label>
+          <Label muted>
+            {rows.length} {rows.length === 1 ? 'record' : 'records'}
+          </Label>
           {rows.slice(0, limit).map((e) => (
             <Activity key={e.id} row={e} />
           ))}
@@ -154,12 +154,12 @@ function accountOptions(items: { id: number; name: string }[]): Option[] {
   return [['', 'All'], ...items.map((x) => [String(x.id), x.name] as Option)];
 }
 
-export function Accounts({ categories = false }: { categories?: boolean }) {
-  const { d, t, go, edit, today, change } = useApp();
-  const table = categories ? 'categories' : 'accounts';
+export function Categories() {
+  const { d, edit, change } = useApp();
+  const table = 'categories';
   const [archived, setArchived] = useState(false);
   const sorted = d.categories.slice().sort((a, b) => a.position - b.position);
-  const rows = (categories ? sorted : d.accounts).filter((x) => !!x.archived === archived);
+  const rows = sorted.filter((x) => !!x.archived === archived);
   function reorder(id: number, step: number) {
     const i = sorted.findIndex((c) => c.id === id),
       item = sorted[i];
@@ -175,31 +175,15 @@ export function Accounts({ categories = false }: { categories?: boolean }) {
     <>
       <View style={s.between}>
         <Action title={archived ? 'Active' : 'Archived'} onPress={() => setArchived(!archived)} />
-        <Action
-          primary
-          icon="plus"
-          title={categories ? 'Category' : 'Account'}
-          onPress={() => edit({ table })}
-        />
+        <Action primary icon="plus" title="Category" onPress={() => edit({ table })} />
       </View>
       {!rows.length && (
         <Card>
-          <Label muted>
-            {archived
-              ? 'No archived items.'
-              : categories
-                ? 'Add a category for your reports.'
-                : 'Create your first account to start recording.'}
-          </Label>
+          <Label muted>{archived ? 'No archived items.' : 'Add a category for your reports.'}</Label>
         </Card>
       )}
       {rows.map((a) => {
-        const parent = 'parent_id' in a ? d.categories.find((c) => c.id === a.parent_id) : undefined;
-        const reserved = categories
-          ? 0
-          : total(
-              d.allocations.filter((x) => x.account_id === a.id && x.day <= today).map((x) => x.centavos),
-            );
+        const parent = d.categories.find((c) => c.id === a.parent_id);
         return (
           <Card key={a.id}>
             <Line
@@ -209,31 +193,19 @@ export function Accounts({ categories = false }: { categories?: boolean }) {
               sub={[a.type, parent?.name].filter(Boolean).join(' · ')}
               onPress={() => edit({ table, id: a.id })}
             >
-              {!categories ? (
-                <Money size={18} value={balance(d, today, a.id)} />
-              ) : (
-                <SymbolIcon name="pencil-outline" />
-              )}
+              <SymbolIcon name="pencil-outline" />
             </Line>
-            {!!reserved && (
-              <View style={s.between}>
-                <Label muted>Reserved for goals</Label>
-                <Money value={reserved} />
-              </View>
-            )}
             <View style={s.wrap}>
-              {!categories && <Action title="History" onPress={() => go('History', a.id)} />}
-              {categories &&
-                [-1, 1].map((step) => (
-                  <Tap
-                    key={step}
-                    label={step < 0 ? 'Move up' : 'Move down'}
-                    style={{ width: 46, alignItems: 'center' }}
-                    onPress={() => reorder(a.id, step)}
-                  >
-                    <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
-                  </Tap>
-                ))}
+              {[-1, 1].map((step) => (
+                <Tap
+                  key={step}
+                  label={step < 0 ? 'Move up' : 'Move down'}
+                  style={{ width: 46, alignItems: 'center' }}
+                  onPress={() => reorder(a.id, step)}
+                >
+                  <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
+                </Tap>
+              ))}
               <Action
                 title={a.archived ? 'Restore' : 'Archive'}
                 onPress={() =>
@@ -242,15 +214,12 @@ export function Accounts({ categories = false }: { categories?: boolean }) {
                     row.archived = a.archived ? 0 : 1;
                     if (row.archived) {
                       const ids = [a.id];
-                      if (categories)
-                        for (const c of x.categories)
-                          if (c.parent_id === a.id) {
-                            c.archived = 1;
-                            ids.push(c.id);
-                          }
-                      for (const r of x.rules)
-                        if (categories ? ids.includes(r.category_id ?? 0) : r.account_id === a.id)
-                          r.paused = 1;
+                      for (const c of x.categories)
+                        if (c.parent_id === a.id) {
+                          c.archived = 1;
+                          ids.push(c.id);
+                        }
+                      for (const r of x.rules) if (ids.includes(r.category_id ?? 0)) r.paused = 1;
                     }
                   })
                 }

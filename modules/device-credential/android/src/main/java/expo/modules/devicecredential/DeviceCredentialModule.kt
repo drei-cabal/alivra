@@ -11,8 +11,18 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class DeviceCredentialModule : Module() {
+  private companion object {
+    var unlocked = false
+  }
+
   override fun definition() = ModuleDefinition {
     Name("DeviceCredential")
+
+    Function("isUnlocked") { unlocked }
+    Function("isSecure") {
+      Build.VERSION.SDK_INT >= 30 &&
+        appContext.reactContext?.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+    }
 
     AsyncFunction("confirm") { promise: Promise ->
       val activity = appContext.currentActivity
@@ -30,7 +40,8 @@ class DeviceCredentialModule : Module() {
         .authenticate(CancellationSignal(), activity.mainExecutor,
           object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-              promise.resolve(result.authenticationType == BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL)
+              unlocked = result.authenticationType == BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL
+              promise.resolve(unlocked)
             }
 
             override fun onAuthenticationError(code: Int, message: CharSequence) {

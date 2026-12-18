@@ -2,16 +2,11 @@ export const schemaVersion = 1;
 
 // One transaction owns both sides of a transfer. Only opening entries and
 // adjustments accept signed amounts. All other directions follow from kind.
-export const schema = `
-CREATE TABLE accounts (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-  archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
-);
-
+export function ledgerSchema(optionalLoans: boolean) {
+  return `
 CREATE TABLE ledger (
   id INTEGER PRIMARY KEY,
-  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+  account_id INTEGER ${optionalLoans ? "" : "NOT NULL"} REFERENCES accounts(id) ON DELETE RESTRICT,
   destination_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT,
   kind TEXT NOT NULL CHECK(kind IN (
     'opening','adjustment','income','expense','transfer',
@@ -25,6 +20,7 @@ CREATE TABLE ledger (
     day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
     AND date(day,'+0 days') IS day AND day >= '0001-01-01'
   ),
+  CHECK (account_id IS NOT NULL OR kind IN ('borrow','lend','repay','collect')),
   CHECK ((kind = 'transfer') = (destination_id IS NOT NULL)),
   CHECK (destination_id IS NULL OR destination_id <> account_id)
 );
@@ -37,10 +33,21 @@ CREATE VIEW movements AS
   SELECT id, day, account_id, kind,
     CASE WHEN kind IN ('expense','transfer','lend','repay')
       THEN -centavos ELSE centavos END AS delta
-  FROM ledger
+  FROM ledger WHERE account_id IS NOT NULL
   UNION ALL
   SELECT id, day, destination_id, kind, centavos FROM ledger WHERE kind='transfer';
 
+`;
+}
+
+export const schema = `
+CREATE TABLE accounts (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+  archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+);
+
+${ledgerSchema(false)}
 PRAGMA user_version = 1;
 `;
 

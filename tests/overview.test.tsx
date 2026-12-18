@@ -35,8 +35,8 @@ it('leaves existing schemas intact and refuses newer versions', async () => {
     withTransactionAsync: (run: () => Promise<void>) => run(),
     getFirstAsync: jest
       .fn()
-      .mockResolvedValueOnce({ user_version: 2 })
-      .mockResolvedValueOnce({ user_version: 3 }),
+      .mockResolvedValueOnce({ user_version: 3 })
+      .mockResolvedValueOnce({ user_version: 4 }),
   };
   await initialize(db as unknown as SQLiteDatabase);
   await expect(initialize(db as unknown as SQLiteDatabase)).rejects.toThrow('Unsupported');

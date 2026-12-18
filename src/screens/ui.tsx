@@ -52,6 +52,7 @@ export type Page =
   | 'Data'
   | 'Budgets'
   | 'Savings'
+  | 'Loan'
   | 'Loans'
   | 'Recurring';
 export type Editor = { table: Exclude<Table, 'occurrences'>; id?: number; link?: number; account?: number };
@@ -60,11 +61,11 @@ export type App = {
   t: ReturnType<typeof palette>;
   today: string;
   busy: boolean;
+  motion: boolean;
   go: (page: Page, account?: number) => void;
   edit: (e: Editor | null) => void;
   change: (fn: (data: Data) => void, replace?: Data) => Promise<boolean>;
   prefs: (patch: Partial<Prefs>) => void;
-  authenticate: () => Promise<boolean>;
 };
 export const Context = createContext<App | null>(null);
 export function useApp() {
@@ -194,11 +195,11 @@ export function Action({
     </Tap>
   );
 }
-export function Money({ value, size = 16, color }: { value: number; size?: number; color?: string }) {
+export function Money({ value, size = 16, color, hidden }: { hidden?: boolean; value: number; size?: number; color?: string }) {
   const { d } = useApp();
   return (
     <Label bold size={size} color={color} style={{ fontVariant: ['tabular-nums'], flexShrink: 1 }}>
-      {d.prefs.hidden ? '••••' : pesos(value)}
+      {(hidden ?? d.prefs.hidden) ? '••••' : pesos(value)}
     </Label>
   );
 }

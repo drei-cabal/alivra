@@ -2,7 +2,22 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Data, Rule } from '../ledger/model';
 import { nextDue, outstanding, post, saved, spent } from '../ledger/finance';
-import { Action, Card, Heading, Label, Line, Meter, Money, s, useApp, confirm, Page, Glyph } from './ui';
+import {
+  Action,
+  Card,
+  Field,
+  Tap,
+  Heading,
+  Label,
+  Line,
+  Meter,
+  Money,
+  s,
+  useApp,
+  confirm,
+  Page,
+  Glyph,
+} from './ui';
 import { Activity } from './activity';
 
 export function PlanMenu() {
@@ -130,41 +145,75 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
   );
 }
 export function Loans() {
-  const { d, t, today, edit } = useApp();
+  const { d, today, edit, go } = useApp();
+  const [query, search] = useState('');
+  const matches = d.debts.filter((x) => x.name.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <>
       <Action primary title="New loan" icon="plus" onPress={() => edit({ table: 'debts' })} />
-      {!d.debts.length && (
-        <Card>
-          <Label muted>Principal and repayments affect accounts without changing income or expenses.</Label>
-        </Card>
+      <Field title="Search loans" value={query} set={search} placeholder="Person or organization" />
+      <Card>
+        {!matches.length && <Label muted>{query ? 'No matching loans.' : 'No loans yet.'}</Label>}
+        {matches.map((x) => (
+          <Tap key={x.id} onPress={() => go('Loan', x.id)} style={s.between}>
+            <Label bold style={s.grow}>
+              {x.name}
+            </Label>
+            <Money value={outstanding(d, x.id, today)} />
+          </Tap>
+        ))}
+      </Card>
+    </>
+  );
+}
+
+export function LoanDetail({ id }: { id: number }) {
+  const { d, today, edit, go, t } = useApp();
+  const loan = d.debts.find((x) => x.id === id);
+  const rows = d.ledger.filter((e) => e.debt_id === id);
+  const principal = rows.find((e) => e.kind === loan?.side);
+  React.useEffect(() => {
+    if (!loan) go('Loans');
+  }, [loan, go]);
+  if (!loan || !principal) return null;
+  const left = outstanding(d, id, today);
+  const payments = rows
+    .filter((e) => e !== principal)
+    .sort((a, b) => b.day.localeCompare(a.day) || b.id - a.id);
+  const account = d.accounts.find((a) => a.id === principal.account_id);
+  return (
+    <>
+      <Card tinted>
+        <Heading title={loan.name} action="Edit" onPress={() => edit({ table: 'debts', id })} />
+        <Label muted>
+          {loan.side === 'borrow' ? 'Borrowed' : 'Lent'} · {principal.day} · {account?.name ?? 'No account'}
+        </Label>
+        <Line title="Principal">
+          <Money value={principal.centavos} />
+        </Line>
+        <Line
+          title={principal.day > today ? 'Upcoming' : left ? 'Outstanding' : 'Settled'}
+          sub={loan.due ? 'Due ' + loan.due : undefined}
+        >
+          <Money value={left} color={loan.due && loan.due < today && left ? t.bad : t.accent} />
+        </Line>
+        {!!principal.note && <Label>{principal.note}</Label>}
+        {!!principal.tags && <Label muted>{principal.tags}</Label>}
+      </Card>
+      {left > 0 && (
+        <Action
+          primary
+          title={loan.side === 'borrow' ? 'Record repayment' : 'Record collection'}
+          onPress={() => edit({ table: 'ledger', link: id })}
+        />
       )}
-      {d.debts.map((x) => {
-        const rows = d.ledger.filter((e) => e.debt_id === x.id);
-        const left = outstanding(d, x.id, today);
-        return (
-          <Card key={x.id}>
-            <Line
-              title={x.name}
-              icon="hand-coin"
-              sub={x.side === 'borrow' ? 'I borrowed' : 'I lent'}
-              onPress={() => edit({ table: 'debts', id: x.id })}
-            />
-            <Line title={left ? 'Outstanding' : 'Settled'} sub={x.due ? 'Due ' + x.due : undefined}>
-              <Money value={left} color={x.due && x.due < today && left ? t.bad : t.accent} />
-            </Line>
-            {rows.map((e) => (
-              <Activity key={e.id} row={e} />
-            ))}
-            {left > 0 && (
-              <Action
-                title={x.side === 'borrow' ? 'Record repayment' : 'Record collection'}
-                onPress={() => edit({ table: 'ledger', link: x.id })}
-              />
-            )}
-          </Card>
-        );
-      })}
+      <Card>
+        <Heading title="Payment history" />
+        {!payments.length && <Label muted>No payments yet.</Label>}
+        {payments.map((e) => (
+          <Activity key={e.id} row={e} />
+        ))}
+      </Card>
     </>
   );
 }

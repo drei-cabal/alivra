@@ -16,9 +16,17 @@ Open **Releases** and select a version. Download the signed APK and its checksum
 
 To update, save a private backup under **More → Data → Save backup** and install the newer signed APK over the existing app. Uninstalling can erase your records. Restoring a full backup replaces the current ledger. Check the preview before confirming.
 
+## Changes in 1.1.0
+
+- In Accounts, tap the folder to organize accounts into categories. Swipe between tabs or use search across all categories. Tap an account to move it or change **Include in dashboard total**. The Home and Accounts visibility buttons work independently.
+- Previously archived accounts return to the active list on upgrade. Review paused schedules before resuming them. Deleting an account preserves its history, removes it from active totals and pauses linked schedules.
+- Changes cannot create or worsen negative daily balances. Check flagged accounts for existing deficits. A rejected transaction leaves your records unchanged.
+- Under Plans → Loans, choose **No account** to track borrowing or lending without moving cash. Tap a loan to manage payments and view its history.
+- Full backup format 3 preserves account categories and deletion status. Version 2 backups remain readable and restore archived accounts to the active list. Older versions of Alivra cannot read version 3 backups.
+
 ## Privacy
 
-Data stays in local SQLite storage. On Android 11 or later the optional lock accepts the device PIN, pattern or password. It does not encrypt SQLite or exported files. Keep backups and CSV files private. Never post financial records or screenshots with personal details in an issue.
+Data stays in local SQLite storage. On Android 11 or later the optional lock accepts the device PIN, pattern or password. After unlocking, the session lasts until the app process ends, including while Alivra is in the background. The lock does not encrypt SQLite or exported files. Keep backups and CSV files private. Never post financial records or screenshots with personal details in an issue.
 
 ## Run locally
 

@@ -1,15 +1,15 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { Alert, Platform } from 'react-native';
 import { confirmCredential } from '../modules/device-credential';
 import { defaults } from '../src/ledger/model';
 import Workspace from '../src/screens/workspace';
 import { schema } from '../src/ledger/schema';
-import { load, migration2 } from '../src/ledger/storage';
+import { load, migration2, migration3 } from '../src/ledger/storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 let mockDb: SQLiteDatabase;
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
-jest.mock('../modules/device-credential', () => ({ confirmCredential: jest.fn() }));
+jest.mock('../modules/device-credential', () => ({ confirmCredential: jest.fn(), isUnlocked: () => false }));
 jest.mock('expo-file-system', () => ({}), { virtual: true });
 jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => () => null, { virtual: true });
 jest.mock('react-native-safe-area-context', () => ({
@@ -20,7 +20,10 @@ it('keeps a locked ledger hidden on cancellation or native failure until a crede
   const version = Object.getOwnPropertyDescriptor(Platform, 'Version')!;
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const confirm = jest.mocked(confirmCredential);
-  confirm.mockResolvedValueOnce(false).mockRejectedValueOnce(Error('Unavailable')).mockResolvedValueOnce(true);
+  confirm
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(Error('Unavailable'))
+    .mockResolvedValueOnce(true);
   mockDb = {
     getAllAsync: async () => [],
     getFirstAsync: async () => ({ value: JSON.stringify({ ...defaults, lock: true }) }),
@@ -63,7 +66,7 @@ it('preserves a locked ledger on older Android without requesting a mixed-mode f
 
 it('creates a cash account, records an expense and persists appearance on restart', async () => {
   const sqlite = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(':memory:');
-  sqlite.exec(schema + migration2);
+  sqlite.exec(schema + migration2 + migration3);
   mockDb = {
     execAsync: async (s: string) => sqlite.exec(s),
     getFirstAsync: async (s: string) => sqlite.prepare(s).get(),
@@ -120,6 +123,12 @@ it('creates a cash account, records an expense and persists appearance on restar
     await input('Person or organization', 'Sample');
     await input('Principal · PHP', '20');
     await tap('Save');
+    await input('Search loans', 'no match');
+    expect(screen.queryByText('Sample')).toBeNull();
+    await input('Search loans', 'aMp');
+    expect(screen.queryByText('Payment history')).toBeNull();
+    await tap('Sample');
+    expect(await screen.findByText('Payment history')).toBeTruthy();
     await tap('Record repayment');
     await input('Amount · PHP', '20');
     await tap('Save');
@@ -133,6 +142,65 @@ it('creates a cash account, records an expense and persists appearance on restar
     const data = await load(mockDb);
     expect(data.ledger.map((e) => e.centavos)).toEqual([10001, 2010, 2000, 2000]);
     expect(data.ledger[1]?.category_id).toBe(2);
+    expect(data.ledger.slice(2).map((row) => row.account_id)).toEqual([null, null]);
+    const press = async (label: string) => fireEvent.press(await screen.findByLabelText(label));
+    await press('Accounts');
+    await press('Manage account categories');
+    await input('New category', 'Group A');
+    await tap('Add category');
+    await press('Rename Group A');
+    await input('Rename category', 'Daily');
+    await tap('Save name');
+    await input('New category', 'Group B');
+    await tap('Add category');
+    await press('Move Group B up');
+    await waitFor(async () =>
+      expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Group B', 'Daily']),
+    );
+    await press('Manage account categories');
+    await tap('Pocket');
+    await fireEvent.press(screen.getAllByText('Daily').at(-1)!);
+    await tap('No');
+    await tap('Save');
+    await waitFor(async () => expect((await load(mockDb)).prefs.excluded).toEqual([1]));
+    await tap('Uncategorized');
+    expect(screen.queryByText('Pocket')).toBeNull();
+    await press('Search accounts');
+    await input('Search all accounts', 'pOC');
+    expect(screen.getByText('Pocket')).toBeTruthy();
+    await input('Search all accounts', 'not found');
+    expect(screen.queryByText('Pocket')).toBeNull();
+    await press('Close search');
+    await tap('Daily');
+    expect(screen.getByText('Pocket')).toBeTruthy();
+    await press('Hide account balances');
+    await waitFor(async () => expect((await load(mockDb)).prefs.accountsHidden).toBe(true));
+    expect((await load(mockDb)).prefs.hidden).toBe(false);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      await tap('Delete');
+      expect(alert.mock.calls.at(-1)?.[0]).toBe('Are you sure you want to delete this account?');
+      expect((await load(mockDb)).accounts[0]?.archived).toBe(0);
+      await press('Manage account categories');
+      await press('Delete category Daily');
+      await act(async () => {
+        await alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.();
+      });
+      await press('Manage account categories');
+      await tap('Uncategorized');
+      expect(screen.getByText('Pocket')).toBeTruthy();
+      expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Group B']);
+      await tap('Delete');
+      await act(async () => {
+        await alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.();
+      });
+      expect(screen.queryByText('Pocket')).toBeNull();
+      const deleted = await load(mockDb);
+      expect(deleted.accounts[0]?.archived).toBe(1);
+      expect(deleted.ledger).toEqual(data.ledger);
+    } finally {
+      alert.mockRestore();
+    }
   } finally {
     sqlite.close();
   }

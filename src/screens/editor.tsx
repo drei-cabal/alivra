@@ -1,3 +1,4 @@
+import { moveAccount } from '../ledger/balances';
 import React, { useState } from 'react';
 import { Modal, ScrollView, View, KeyboardAvoidingView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,6 +54,24 @@ function initial(d: Data, e: Editor, today: string): Form {
     end: today,
   };
   for (const [k, v] of Object.entries({ ...row, ...principal })) if (v !== null) fields[k] = String(v);
+  if (e.table === 'accounts') {
+    fields.library = String(
+      d.prefs.libraries.find((group) => group.members.includes(e.id ?? 0))?.id ?? e.link ?? 0,
+    );
+    fields.include = d.prefs.excluded.includes(e.id ?? 0) ? 'no' : 'yes';
+  }
+  if (e.table === 'debts') fields.account_id = String(principal?.account_id ?? '');
+  if (e.table === 'ledger' && row && 'account_id' in row && row.account_id === null) fields.account_id = '';
+  if (e.table === 'ledger' && e.link) {
+    const loan = d.ledger.find((x) => x.debt_id === e.link && ['borrow', 'lend'].includes(x.kind));
+    fields.account_id = loan?.account_id
+      ? String(
+          d.accounts.find((a) => a.id === loan.account_id && !a.archived)?.id ??
+            d.accounts.find((a) => !a.archived)?.id ??
+            loan.account_id,
+        )
+      : '';
+  }
   if (e.table === 'ledger' && e.link)
     fields.kind = d.debts.find((x) => x.id === e.link)?.side === 'borrow' ? 'repay' : 'collect';
   const amount = fields.centavos ?? fields.limit_amount ?? fields.target;
@@ -93,6 +112,9 @@ function apply(d: Data, e: Editor, f: Form, today: string) {
         type: f.type as Data['accounts'][number]['type'],
         archived: a?.archived ?? 0,
       });
+      moveAccount(d, id, Number(f.library));
+      d.prefs.excluded = d.prefs.excluded.filter((value) => value !== id);
+      if (f.include === 'no') d.prefs.excluded.push(id);
       if (!a && f.amount && !/^0+(\.00?)?$/.test(f.amount))
         d.ledger.push(
           entry({
@@ -132,6 +154,7 @@ function apply(d: Data, e: Editor, f: Form, today: string) {
         d.ledger,
         entry({
           ...details,
+          account_id: account_id || null,
           id,
           day,
           kind,
@@ -182,6 +205,7 @@ function apply(d: Data, e: Editor, f: Form, today: string) {
         d.ledger,
         entry({
           ...details,
+          account_id: account_id || null,
           id: p?.id ?? nextId(d.ledger),
           day,
           kind: side,
@@ -237,7 +261,7 @@ export function Sheet({ editor: e }: { editor: Editor }) {
   const amount = (label = 'Amount') => (
     <>
       {field('amount', label + ' · PHP', true, '0.00')}
-      {(f.kind === 'adjustment' || f.kind === 'opening' || k === 'accounts') && (
+      {(f.kind === 'adjustment' || f.amount?.startsWith('-')) && (
         <Action
           title={f.amount?.startsWith('-') ? 'Use positive amount' : 'Use negative amount'}
           onPress={() =>
@@ -250,11 +274,17 @@ export function Sheet({ editor: e }: { editor: Editor }) {
   const src = d.accounts.filter(
     (a) => !a.archived || (id && [f.account_id, f.destination_id].includes(String(a.id))),
   );
+  const unlinkedPayment = k === 'ledger' && ['repay', 'collect'].includes(f.kind!) && !f.account_id;
   const account = (dest = false) =>
-    choose(
-      dest ? 'destination_id' : 'account_id',
-      dest ? 'To account' : 'Account',
-      src.filter((a) => !dest || String(a.id) !== f.account_id).map((a) => [String(a.id), a.name]),
+    unlinkedPayment ? (
+      <Label muted>No linked account</Label>
+    ) : (
+      choose(dest ? 'destination_id' : 'account_id', dest ? 'To account' : 'Account', [
+        ...(k === 'debts' ? [['', 'No account'] as Option] : []),
+        ...src
+          .filter((a) => !dest || String(a.id) !== f.account_id)
+          .map((a) => [String(a.id), a.name] as Option),
+      ])
     );
   const category = (kind: string) =>
     choose('category_id', 'Category', [
@@ -264,7 +294,7 @@ export function Sheet({ editor: e }: { editor: Editor }) {
         .sort((a, b) => a.position - b.position)
         .map((c) => [String(c.id), c.name] as Option),
     ]);
-  const needAccount = ['ledger', 'allocations', 'debts', 'rules'].includes(k) && !src.length;
+  const needAccount = !unlinkedPayment && ['ledger', 'allocations', 'rules'].includes(k) && !src.length;
   const removable = !!id && !['accounts', 'categories', 'rules'].includes(k);
   const remove = () =>
     confirm(
@@ -317,6 +347,18 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                         k === 'accounts' ? ['Cash', 'Bank', 'Savings', 'E-wallet'] : ['expense', 'income'],
                       ),
                     )}
+                  {k === 'accounts' && (
+                    <>
+                      {choose('library', 'Account category', [
+                        ['0', 'Uncategorized'],
+                        ...d.prefs.libraries.map((group) => [String(group.id), group.name] as Option),
+                      ])}
+                      {choose('include', 'Include in dashboard total', [
+                        ['yes', 'Yes'],
+                        ['no', 'No'],
+                      ])}
+                    </>
+                  )}
                   {k === 'accounts' && !id && (
                     <>
                       {amount('Opening balance (optional)')}

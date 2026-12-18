@@ -21,13 +21,14 @@ import * as SplashScreen from 'expo-splash-screen';
 
 import { Data, decode, tabs } from '../ledger/model';
 import { hasDue, postDue } from '../ledger/finance';
-import { confirmCredential } from '../../modules/device-credential';
+import { confirmCredential, isUnlocked } from '../../modules/device-credential';
 import { localDay } from '../ledger/calendar';
 import { load, save } from '../ledger/storage';
 import { App, Context, Editor, Glyph, Label, Page, palette, s, SymbolIcon, Tap, useApp } from './ui';
 import { Home } from './home';
-import { Accounts, Analytics, History } from './activity';
-import { Goals, Loans, PlanMenu, Recurring } from './plans';
+import { AccountLibrary } from './library';
+import { Categories, Analytics, History } from './activity';
+import { Goals, LoanDetail, Loans, PlanMenu, Recurring } from './plans';
 import { Files, More, Preferences } from './settings';
 import { Sheet } from './editor';
 
@@ -129,9 +130,9 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
     case 'History':
       return <History account={account} />;
     case 'Accounts':
-      return <Accounts />;
+      return <AccountLibrary />;
     case 'Categories':
-      return <Accounts categories />;
+      return <Categories />;
     case 'Analytics':
       return <Analytics />;
     case 'Plans':
@@ -140,6 +141,8 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
       return <Goals budgets />;
     case 'Savings':
       return <Goals />;
+    case 'Loan':
+      return <LoanDetail id={account!} />;
     case 'Loans':
       return <Loans />;
     case 'Recurring':
@@ -233,9 +236,8 @@ function PageContent({ page, account, back, motion }: PageProps & { motion: bool
 }
 
 function Frame({ page, account, back }: PageProps) {
-  const { d, t } = useApp();
+  const { d, t, motion } = useApp();
   const inset = useSafeAreaInsets();
-  const motion = useMotionEnabled();
   return (
     <View
       onLayout={SplashScreen.hide}
@@ -261,7 +263,7 @@ function Frame({ page, account, back }: PageProps) {
         {d.prefs.tabs.map((name) => {
           const active =
             page === name ||
-            (['Budgets', 'Savings', 'Loans', 'Recurring'].includes(page) && name === 'Plans') ||
+            (['Budgets', 'Savings', 'Loans', 'Loan', 'Recurring'].includes(page) && name === 'Plans') ||
             (['Preferences', 'Data', 'Analytics', 'Categories'].includes(page) && name === 'More');
           return <NavigationTab key={name} name={name} active={active} motion={motion} />;
         })}
@@ -271,6 +273,7 @@ function Frame({ page, account, back }: PageProps) {
 }
 
 export default function Workspace() {
+  const motion = useMotionEnabled();
   const db = useSQLiteContext(),
     scheme = useColorScheme();
   const [data, setData] = useState<Data>(),
@@ -291,7 +294,7 @@ export default function Workspace() {
         if (active) {
           current.current = d;
           setData(d);
-          lock(d.prefs.lock);
+          lock(d.prefs.lock && !isUnlocked());
         }
       },
       () => {
@@ -309,6 +312,10 @@ export default function Workspace() {
   }, []);
   const back = useCallback(() => {
     if (page === 'Home') return false;
+    if (page === 'Loan') {
+      go('Loans');
+      return true;
+    }
     go(
       ['Budgets', 'Savings', 'Loans', 'Recurring'].includes(page)
         ? 'Plans'
@@ -360,10 +367,6 @@ export default function Workspace() {
   const [resume, wake] = useState(0);
   useEffect(() => {
     const state = AppState.addEventListener('change', (v) => {
-      if (v === 'background' && current.current?.prefs.lock && !authenticating.current) {
-        lock(true);
-        edit(null);
-      }
       if (v === 'active') {
         date(localDay());
         wake((n) => n + 1);
@@ -420,10 +423,10 @@ export default function Workspace() {
     t,
     today,
     busy,
+    motion,
     go,
     edit,
     change,
-    authenticate,
     prefs: (patch) => {
       void change((x) => {
         Object.assign(x.prefs, patch);

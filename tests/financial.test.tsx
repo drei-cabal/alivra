@@ -16,7 +16,8 @@ import {
 } from '../src/ledger/finance';
 import { backup, restore, toCsv, fromCsv } from '../src/ledger/exchange';
 import { schema } from '../src/ledger/schema';
-import { migration2, save, load } from '../src/ledger/storage';
+import { checkBalances, dashboardTotal, moveAccount, deleteAccount } from '../src/ledger/balances';
+import { migration2, migration3, save, load } from '../src/ledger/storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 const day = '2024-02-29';
@@ -52,6 +53,116 @@ function sample() {
   );
   return d;
 }
+it('protects every dated balance through edits, deletion, import and future transfers', () => {
+  const d = sample();
+  const draft = decode(d);
+  draft.ledger[0]!.centavos = 3350;
+  expect(() => checkBalances(d, draft)).not.toThrow();
+  draft.ledger[0]!.centavos--;
+  expect(() => checkBalances(d, draft)).toThrow(/Insufficient/);
+  draft.ledger[0]!.centavos = 10000;
+  draft.ledger[0]!.day = '2024-03-01';
+  expect(() => checkBalances(d, draft)).toThrow(/Insufficient/);
+  const source = sample();
+  source.ledger = [entry({ id: 4, account_id: 1, kind: 'expense', centavos: 6651, day: '2024-02-01' })];
+  expect(() => fromCsv(d, toCsv(source))).toThrow(/Insufficient/);
+  d.ledger.push(entry({ id: 4, account_id: 2, kind: 'expense', centavos: 3000, day: '2025-02-01' }));
+  const changed = decode(d);
+  changed.ledger.splice(2, 1);
+  expect(() => checkBalances(d, changed)).toThrow(/Bank/);
+});
+it.each(['expense', 'lend', 'repay', 'transfer', 'adjustment'] as const)('blocks an excessive %s', (kind) => {
+  const d = sample();
+  const after = decode(d);
+  after.ledger.push(
+    entry({
+      id: 4,
+      account_id: 1,
+      kind,
+      centavos: kind === 'adjustment' ? -6651 : 6651,
+      day,
+      destination_id: kind === 'transfer' ? 2 : null,
+    }),
+  );
+  expect(() => checkBalances(d, after)).toThrow(/Insufficient/);
+});
+it('identifies an empty source rather than posting an overdraft', () => {
+  const before = sample();
+  const draft = decode(before);
+  draft.ledger.push(entry({ id: 4, account_id: 2, kind: 'expense', centavos: 1, day: '2024-02-01' }));
+  expect(() => checkBalances(before, draft)).toThrow(/Bank is empty/);
+});
+it('rejects overdrawing a linked repayment even if the debt covers it', () => {
+  const d = sample();
+  d.debts.push({ id: 1, name: 'Loan', side: 'borrow', due: null });
+  d.ledger.push(entry({ id: 4, account_id: 1, kind: 'borrow', debt_id: 1, centavos: 4000, day }));
+  const draft = decode(d);
+  draft.ledger.push(entry({ id: 5, account_id: 2, kind: 'repay', debt_id: 1, centavos: 3001, day }));
+  validate(draft);
+  expect(() => checkBalances(d, draft)).toThrow(/Bank/);
+  draft.ledger[4]!.centavos = 3000;
+  expect(() => checkBalances(d, draft)).not.toThrow();
+  expect(outstanding(draft, 1, day)).toBe(1000);
+  expect(balance(draft, day, 2)).toBe(0);
+});
+it('permits repairing legacy deficits but refuses to deepen them', () => {
+  const d = sample();
+  d.ledger[0]!.centavos = 2000;
+  const draft = restore(backup(d));
+  expect(dashboardTotal(draft, day)).toBe(1650);
+  expect(() => checkBalances(d, draft)).not.toThrow();
+  draft.ledger[0]!.centavos = 2100;
+  expect(() => checkBalances(d, draft)).not.toThrow();
+  draft.ledger[0]!.centavos = 1999;
+  expect(() => checkBalances(d, draft)).toThrow();
+});
+it.each(['borrow', 'lend'] as const)('tracks unlinked %s and payments without moving cash', (side) => {
+  const d = sample();
+  d.debts.push({ id: 1, name: 'Outside', side, due: null });
+  d.ledger.push(
+    entry({ id: 4, kind: side, day, debt_id: 1, account_id: null, centavos: 9000 }),
+    entry({
+      id: 5,
+      kind: side === 'borrow' ? 'repay' : 'collect',
+      day,
+      debt_id: 1,
+      account_id: null,
+      centavos: 6000,
+    }),
+  );
+  validate(d);
+  expect(outstanding(d, 1, day)).toBe(3000);
+  expect(balance(d, day)).toBe(9650);
+  expect(dashboardTotal(d, day)).toBe(9650);
+  d.ledger[4]!.account_id = 1;
+  expect(() => validate(d)).toThrow(/linked/);
+});
+it('keeps membership exclusive, exclusions local, and deleted history through backup', () => {
+  const d = sample();
+  d.prefs.libraries = [
+    { id: 1, name: 'Daily', members: [1] },
+    { id: 2, name: 'Travel', members: [] },
+  ];
+  moveAccount(d, 1, 2);
+  expect(d.prefs.libraries.map((x) => x.members)).toEqual([[], [1]]);
+  d.prefs.excluded = [1];
+  expect(dashboardTotal(d, day)).toBe(3000);
+  expect(balance(d, day, 1)).toBe(6650);
+  deleteAccount(d, 1);
+  expect(d.prefs.libraries[1]?.members).toEqual([]);
+  expect(restore(backup(d))).toEqual(d);
+  expect(d.ledger).toEqual(sample().ledger);
+  expect(dashboardTotal(d, day)).toBe(3000);
+  const legacy = JSON.parse(backup(d));
+  legacy.version = 2;
+  delete legacy.data.prefs.accountsHidden;
+  legacy.data.prefs.hidden = true;
+  expect(restore(JSON.stringify(legacy)).prefs.accountsHidden).toBe(true);
+  expect(dashboardTotal(restore(JSON.stringify(legacy)), day)).toBe(9650);
+  d.prefs.libraries[0]!.members = [2];
+  d.prefs.libraries[1]!.members = [2];
+  expect(() => validate(d)).toThrow();
+});
 it('parses centavos exactly and rejects malformed amounts', () => {
   expect(parseAmount('123.04')).toBe(12304);
   expect(parseAmount('-0.09', true)).toBe(-9);
@@ -140,7 +251,9 @@ it('keeps only the five latest entries in date and ID order without mutating his
   const d = sample();
   expect(recentEntries(d, '2024-01-01')).toEqual([]);
   for (const id of [9, 6, 5, 4, 7, 8])
-    d.ledger.push(entry({ id, account_id: 1, kind: 'income', centavos: id, day: id === 9 ? '2024-03-01' : day }));
+    d.ledger.push(
+      entry({ id, account_id: 1, kind: 'income', centavos: id, day: id === 9 ? '2024-03-01' : day }),
+    );
   expect(recentEntries(d, day).map((e) => e.id)).toEqual([8, 7, 6, 5, 4]);
   expect(d.ledger.map((e) => e.id)).toEqual([1, 2, 3, 9, 6, 5, 4, 7, 8]);
 });
@@ -152,7 +265,9 @@ it('validates interleaved repayments against the correct principal on a large le
     d.ledger.push(entry({ id: i + 3, day, account_id: 1, kind: 'borrow', centavos: 100, debt_id: i }));
   }
   for (let i = 1; i <= 9500; i++)
-    d.ledger.push(entry({ id: 503 + i, day, account_id: 2, kind: 'repay', centavos: 5, debt_id: 1 + (i % 500) }));
+    d.ledger.push(
+      entry({ id: 503 + i, day, account_id: 2, kind: 'repay', centavos: 5, debt_id: 1 + (i % 500) }),
+    );
   validate(d);
   expect(balance(d, day)).toBe(12150);
   expect(outstanding(d, 1, day)).toBe(5);
@@ -167,7 +282,7 @@ it('round trips CSV quotes, newlines, formulas and rejects invalid batches', () 
   expect(fromCsv(blank, toCsv(d))).toEqual(d);
   expect(() => fromCsv(blank, toCsv(d).replace('2024-02-29', '2023-02-29'))).toThrow();
   expect(blank.ledger).toHaveLength(0);
-  expect(() => restore(backup(d).replace('"version":2', '"version":99'))).toThrow();
+  expect(() => restore(backup(d).replace('"version":3', '"version":99'))).toThrow();
   d.ledger[0]!.account_id = 90;
   expect(() => restore(backup(d))).toThrow();
 });
@@ -201,17 +316,49 @@ it('migrates v1 without loss and restores atomically on real SQLite', async () =
         "INSERT INTO accounts(name) VALUES('Before'); INSERT INTO ledger(account_id,kind,day,centavos) VALUES(1,'income','2023-01-01',12);" +
         migration2,
     );
+    sqlite.exec('UPDATE accounts SET archived=1');
+    await db.withTransactionAsync(() => db.execAsync(migration3));
     const old = await load(db);
+    expect(old.accounts[0]?.archived).toBe(0);
+    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(() =>
+      sqlite.exec("INSERT INTO ledger(kind,day,centavos) VALUES('expense','2023-02-02',10)"),
+    ).toThrow();
     expect(balance(old, day)).toBe(12);
-    sqlite.exec(
-      "CREATE TRIGGER fail BEFORE INSERT ON ledger BEGIN SELECT RAISE(ABORT,'test failure'); END",
-    );
+    sqlite.exec("CREATE TRIGGER fail BEFORE INSERT ON ledger BEGIN SELECT RAISE(ABORT,'test failure'); END");
     await expect(save(db, sample())).rejects.toThrow(/test failure/);
     expect(await load(db)).toEqual(old);
     sqlite.exec('DROP TRIGGER fail');
     const fresh = await save(db, restore(backup(sample())));
     expect(await load(db)).toEqual(fresh);
+    const invalid = decode(fresh);
+    invalid.ledger.shift();
+    await expect(save(db, invalid, fresh)).rejects.toThrow(/Insufficient/);
+    expect(await load(db)).toEqual(fresh);
+    const scheduled = decode(fresh);
+    scheduled.prefs.auto = true;
+    scheduled.rules.push({
+      id: 1,
+      account_id: 1,
+      category_id: null,
+      start: day,
+      unit: 'month',
+      step: 1,
+      kind: 'expense',
+      centavos: 6651,
+      note: '',
+      tags: '',
+      paused: 0,
+    });
+    postDue(scheduled, day);
+    expect(scheduled.occurrences).toHaveLength(1);
+    await expect(save(db, scheduled, fresh)).rejects.toThrow(/Insufficient/);
+    expect(await load(db)).toEqual(fresh);
     const edited = decode(fresh);
+    edited.debts.push({ id: 1, name: 'Outside', side: 'borrow', due: null });
+    edited.ledger.push(entry({ id: 4, account_id: null, kind: 'borrow', debt_id: 1, centavos: 500, day }));
+    edited.prefs.libraries.push({ id: 1, name: 'Daily', members: [1] });
+    edited.prefs.excluded = [2];
     edited.ledger.splice(2, 1);
     edited.prefs.lock = true;
     edited.prefs.hidden = true;
@@ -248,15 +395,17 @@ it('rejects broken backups, duplicate IDs and unsafe aggregate totals', () => {
 
 it('keeps lending and collections out of income and preserves archived reports', () => {
   const d = sample();
-  d.debts.push({id:1, name:'Sample', side:'lend',due:'2024-03-01'});
-  d.ledger.push(entry({id:4,day,account_id:2,kind:'lend',debt_id:1,centavos:2700}));
-  d.ledger.push(entry({id:5,day:'2024-03-01',account_id:1,kind:'collect',debt_id:1,centavos:2000}));
-  d.accounts[1]!.archived=1;
+  d.debts.push({ id: 1, name: 'Sample', side: 'lend', due: '2024-03-01' });
+  d.ledger.push(entry({ id: 4, day, account_id: 2, kind: 'lend', debt_id: 1, centavos: 2700 }));
+  d.ledger.push(
+    entry({ id: 5, day: '2024-03-01', account_id: 1, kind: 'collect', debt_id: 1, centavos: 2000 }),
+  );
+  d.accounts[1]!.archived = 1;
   validate(d);
-  expect(balance(d,day,2)).toBe(300);
-  expect(outstanding(d,1,day)).toBe(2700);
-  expect(outstanding(d,1,'2024-03-01')).toBe(700);
-  expect(report(d,'2024-03-01','2024-03-01').income).toBe(0);
-  d.ledger[4]!.day='2024-01-01';
-  expect(()=>validate(d)).toThrow(/repayment/);
+  expect(balance(d, day, 2)).toBe(300);
+  expect(outstanding(d, 1, day)).toBe(2700);
+  expect(outstanding(d, 1, '2024-03-01')).toBe(700);
+  expect(report(d, '2024-03-01', '2024-03-01').income).toBe(0);
+  d.ledger[4]!.day = '2024-01-01';
+  expect(() => validate(d)).toThrow(/repayment/);
 });

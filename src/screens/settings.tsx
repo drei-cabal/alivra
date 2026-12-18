@@ -1,3 +1,4 @@
+import { isSecure } from '../../modules/device-credential';
 import React from 'react';
 import { Alert, Platform, View } from 'react-native';
 import { Directory, File } from 'expo-file-system';
@@ -103,7 +104,7 @@ function Order({ group }: { group: 'widgets' | 'tabs' }) {
 }
 
 export function Preferences() {
-  const { d, prefs, authenticate } = useApp();
+  const { d, prefs } = useApp();
   const p = d.prefs;
   return (
     <>
@@ -123,18 +124,14 @@ export function Preferences() {
         <Toggle title="Compact spacing" on={p.compact} flip={() => prefs({ compact: !p.compact })} />
       </Card>
       <Card>
-        <Toggle title="Hide amounts" on={p.hidden} flip={() => prefs({ hidden: !p.hidden })} />
+        <Toggle title="Hide Home amounts" on={p.hidden} flip={() => prefs({ hidden: !p.hidden })} />
         {Number(Platform.Version) >= 30 ? <Toggle
           title="Device lock"
-          sub="Require your Android PIN, pattern or password when you return. This does not encrypt the database."
+          sub="Ask for your Android PIN, pattern or password on cold launch. This does not encrypt the database."
           on={p.lock}
-          flip={async () => {
-            if (await authenticate()) prefs({ lock: !p.lock });
-            else
-              Alert.alert(
-                'Authentication required',
-                'Confirm your Android PIN, pattern or password. Set one in Android settings if needed.',
-              );
+          flip={() => {
+            if (p.lock || isSecure()) prefs({ lock: !p.lock });
+            else Alert.alert('Screen lock required', 'Set an Android PIN, pattern or password first.');
           }}
         /> : <Label muted>Device lock requires Android 11 or newer.</Label>}
         <Toggle
@@ -160,10 +157,9 @@ export function Preferences() {
 }
 
 export function Files() {
-  const { d, change, authenticate, busy } = useApp();
+  const { d, change, busy } = useApp();
   async function transfer(mode: 'backup' | 'restore' | 'export' | 'import') {
     try {
-      if (d.prefs.lock && !(await authenticate())) return;
       if (mode === 'backup' || mode === 'export') {
         const json = mode === 'backup';
         const body = json ? backup(d) : toCsv(d);
@@ -185,7 +181,7 @@ export function Files() {
       const data = replace ? restore(text) : fromCsv(d, text);
       const count = data.ledger.length - (replace ? 0 : d.ledger.length);
       const commit = async () => {
-        if (replace && data.prefs.lock && !(await authenticate())) {
+        if (replace && data.prefs.lock && !isSecure()) {
           Alert.alert('Restore canceled', 'This backup requires an Android 11 or newer PIN, pattern or password.');
           return;
         }
@@ -247,7 +243,7 @@ export function Files() {
             'Erase all local data?',
             'All accounts, categories, entries, plans and settings will be erased. Save a backup first.',
             async () => {
-              if (!d.prefs.lock || (await authenticate())) await change(() => {}, empty());
+              await change(() => {}, empty());
             },
             'Erase all',
           )

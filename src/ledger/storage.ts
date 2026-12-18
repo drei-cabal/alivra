@@ -2,6 +2,37 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { Data, Table, keys, tables, decode, defaults, requireThat } from './model';
 import { validate } from './finance';
 
+import { ledgerSchema } from './schema';
+import { checkBalances } from './balances';
+
+const ledgerColumns = `
+ALTER TABLE ledger ADD COLUMN category_id INTEGER REFERENCES categories(id);
+ALTER TABLE ledger ADD COLUMN debt_id INTEGER REFERENCES debts(id);
+ALTER TABLE ledger ADD COLUMN occurrence_id INTEGER REFERENCES occurrences(id);
+ALTER TABLE ledger ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE ledger ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX one_posting ON ledger(occurrence_id) WHERE occurrence_id IS NOT NULL;
+CREATE INDEX by_debt ON ledger(debt_id) WHERE debt_id IS NOT NULL;
+`;
+
+export const migration3 = `
+UPDATE accounts SET archived=0;
+DROP VIEW movements;
+DROP INDEX one_opening;
+DROP INDEX ledger_day;
+DROP INDEX ledger_source;
+DROP INDEX ledger_destination;
+DROP INDEX one_posting;
+DROP INDEX by_debt;
+ALTER TABLE ledger RENAME TO ledger_v2;
+${ledgerSchema(true)}
+${ledgerColumns}
+INSERT INTO ledger (id,account_id,destination_id,kind,centavos,day,category_id,debt_id,occurrence_id,note,tags)
+  SELECT id,account_id,destination_id,kind,centavos,day,category_id,debt_id,occurrence_id,note,tags FROM ledger_v2;
+DROP TABLE ledger_v2;
+PRAGMA user_version=3;
+`;
+
 export const migration2 = `
 ALTER TABLE accounts ADD COLUMN type TEXT NOT NULL DEFAULT 'Cash';
 ALTER TABLE accounts ADD COLUMN icon TEXT NOT NULL DEFAULT 'wallet';
@@ -32,13 +63,7 @@ CREATE TABLE rules (
 CREATE TABLE occurrences (
   id INTEGER PRIMARY KEY, rule_id INTEGER NOT NULL REFERENCES rules(id),scheduled TEXT NOT NULL,UNIQUE(rule_id,scheduled)
 );
-ALTER TABLE ledger ADD COLUMN category_id INTEGER REFERENCES categories(id);
-ALTER TABLE ledger ADD COLUMN debt_id INTEGER REFERENCES debts(id);
-ALTER TABLE ledger ADD COLUMN occurrence_id INTEGER REFERENCES occurrences(id);
-ALTER TABLE ledger ADD COLUMN note TEXT NOT NULL DEFAULT '';
-ALTER TABLE ledger ADD COLUMN tags TEXT NOT NULL DEFAULT '';
-CREATE UNIQUE INDEX one_posting ON ledger(occurrence_id) WHERE occurrence_id IS NOT NULL;
-CREATE INDEX by_debt ON ledger(debt_id) WHERE debt_id IS NOT NULL;
+${ledgerColumns}
 CREATE TABLE preferences (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
 INSERT INTO categories(id,name,type,icon,color,archived,position) VALUES
  (1,'Groceries','expense','basket','#327565',0,1),(2,'Dining','expense','food','#AC4866',0,2),
@@ -88,6 +113,7 @@ async function writeRows(db: SQLiteDatabase, key: Table, rows: Row[], prior?: Ro
 export async function save(db: SQLiteDatabase, input: unknown, prior?: Data) {
   const data = decode(input);
   validate(data);
+  if (prior) checkBalances(prior, data);
   await db.withTransactionAsync(async () => {
     await db.execAsync('PRAGMA defer_foreign_keys=ON;');
     for (const key of [...keys].reverse()) {
