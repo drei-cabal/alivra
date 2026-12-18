@@ -1,18 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
+  AccessibilityInfo,
   Alert,
+  Animated,
   AppState,
   BackHandler,
+  Easing,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar,
   Text,
   View,
+  useAnimatedValue,
   useColorScheme,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
+import * as SplashScreen from 'expo-splash-screen';
 
 import { Data, decode, tabs } from '../ledger/model';
 import { hasDue, postDue } from '../ledger/finance';
@@ -26,13 +31,97 @@ import { Goals, Loans, PlanMenu, Recurring } from './plans';
 import { Files, More, Preferences } from './settings';
 import { Sheet } from './editor';
 
-const nav: Record<(typeof tabs)[number], Glyph> = {
+type TabName = (typeof tabs)[number];
+const nav: Record<TabName, Glyph> = {
   Home: 'home-variant-outline',
   History: 'format-list-bulleted',
   Accounts: 'wallet-outline',
   Plans: 'target',
   More: 'dots-horizontal',
 };
+
+function useMotionEnabled() {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    let pending = true;
+    const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', (reduced) => {
+      pending = false;
+      setEnabled(!reduced);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then((reduced) => {
+      if (pending) setEnabled(!reduced);
+    });
+    return () => {
+      pending = false;
+      listener.remove();
+    };
+  }, []);
+  return enabled;
+}
+
+const easeOut = Easing.out(Easing.cubic);
+
+function NavigationTab({ name, active, motion }: { name: TabName; active: boolean; motion: boolean }) {
+  const { t, go } = useApp();
+  const scale = useAnimatedValue(1);
+  const selected = useAnimatedValue(active ? 1 : 0);
+  useEffect(() => {
+    const target = active ? 1 : 0;
+    if (!motion) {
+      scale.setValue(1);
+      selected.setValue(target);
+      return;
+    }
+    const animation = Animated.timing(selected, {
+      toValue: target,
+      duration: 155,
+      easing: easeOut,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [active, motion, scale, selected]);
+
+  function press(pressed: boolean) {
+    if (!motion) return;
+    Animated.timing(scale, {
+      toValue: pressed ? 0.86 : 1,
+      duration: pressed ? 75 : 145,
+      easing: easeOut,
+      useNativeDriver: true,
+    }).start();
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityLabel={name}
+      accessibilityState={{ selected: active }}
+      onPressIn={() => press(true)}
+      onPressOut={() => press(false)}
+      onPress={() => go(name)}
+      style={({ pressed }) => ({
+        flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 3,
+        opacity: pressed ? 0.72 : 1,
+      })}
+    >
+      <Animated.View style={{ paddingVertical: 4, paddingHorizontal: 13, transform: [{ scale }] }}>
+        <Animated.View
+          style={{
+            position: 'absolute', inset: 0, borderRadius: 18, backgroundColor: t.tint,
+            opacity: selected,
+            transform: [{ scaleX: selected.interpolate({ inputRange: [0, 1], outputRange: [0.62, 1] }) }],
+          }}
+        />
+        <SymbolIcon name={nav[name]} size={22} color={active ? t.accent : t.muted} />
+      </Animated.View>
+      <Label bold={active} size={12} color={active ? t.accent : t.muted}>
+        {name}
+      </Label>
+    </Pressable>
+  );
+}
+
 function PageBody({ page, account }: { page: Page; account?: number }) {
   switch (page) {
     case 'Home':
@@ -63,17 +152,31 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
       return <More />;
   }
 }
-function Frame({ page, account, back }: { page: Page; account?: number; back: () => void }) {
+type PageProps = { page: Page; account?: number; back: () => void };
+
+function PageContent({ page, account, back, motion }: PageProps & { motion: boolean }) {
   const { d, t, today, go, edit } = useApp();
-  const inset = useSafeAreaInsets();
+  const progress = useAnimatedValue(motion ? 0 : 1);
+  useEffect(() => {
+    if (!motion) {
+      progress.setValue(1);
+      return;
+    }
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 185,
+      easing: easeOut,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [motion, progress]);
   return (
-    <View
+    <Animated.View
       style={{
         flex: 1,
-        backgroundColor: t.page,
-        paddingTop: inset.top,
-        paddingLeft: inset.left,
-        paddingRight: inset.right,
+        opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] }),
+        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
       }}
     >
       <StatusBar barStyle={t.dark ? 'light-content' : 'dark-content'} />
@@ -108,7 +211,6 @@ function Frame({ page, account, back }: { page: Page; account?: number; back: ()
         )}
       </View>
       <ScrollView
-        key={page + String(account)}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 17, gap: t.gap, paddingBottom: 20 }}
       >
@@ -126,6 +228,26 @@ function Frame({ page, account, back }: { page: Page; account?: number; back: ()
           </Tap>
         </View>
       )}
+    </Animated.View>
+  );
+}
+
+function Frame({ page, account, back }: PageProps) {
+  const { d, t } = useApp();
+  const inset = useSafeAreaInsets();
+  const motion = useMotionEnabled();
+  return (
+    <View
+      onLayout={SplashScreen.hide}
+      style={{
+        flex: 1,
+        backgroundColor: t.page,
+        paddingTop: inset.top,
+        paddingLeft: inset.left,
+        paddingRight: inset.right,
+      }}
+    >
+      <PageContent key={page + String(account)} page={page} account={account} back={back} motion={motion} />
       <View
         style={{
           flexDirection: 'row',
@@ -141,29 +263,7 @@ function Frame({ page, account, back }: { page: Page; account?: number; back: ()
             page === name ||
             (['Budgets', 'Savings', 'Loans', 'Recurring'].includes(page) && name === 'Plans') ||
             (['Preferences', 'Data', 'Analytics', 'Categories'].includes(page) && name === 'More');
-          return (
-            <Tap
-              key={name}
-              label={name}
-              selected={active}
-              style={{ flex: 1, alignItems: 'center', gap: 3 }}
-              onPress={() => go(name)}
-            >
-              <View
-                style={{
-                  paddingVertical: 4,
-                  paddingHorizontal: 13,
-                  borderRadius: 18,
-                  backgroundColor: active ? t.tint : 'transparent',
-                }}
-              >
-                <SymbolIcon name={nav[name]} size={22} color={active ? t.accent : t.muted} />
-              </View>
-              <Label bold={active} size={12} color={active ? t.accent : t.muted}>
-                {name}
-              </Label>
-            </Tap>
-          );
+          return <NavigationTab key={name} name={name} active={active} motion={motion} />;
         })}
       </View>
     </View>
@@ -279,9 +379,11 @@ export default function Workspace() {
     if (locked || !data?.prefs.auto) return;
     if (hasDue(data, today)) void change((x) => postDue(x, today));
   }, [locked, data, today, resume, change]);
+  if (!data && !failed) return null;
   if (!data || locked)
     return (
       <View
+        onLayout={SplashScreen.hide}
         style={{
           flex: 1,
           padding: 30,
@@ -306,9 +408,7 @@ export default function Workspace() {
           >
             <Text style={{ fontWeight: '700', fontSize: 18, color: '#903A59' }}>Unlock records</Text>
           </Tap>
-        ) : (
-          <ActivityIndicator color="#903A59" />
-        )}
+        ) : null}
       </View>
     );
   const t = palette(

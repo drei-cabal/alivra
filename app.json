@@ -2,14 +2,14 @@
   "expo": {
     "name": "Alivra",
     "slug": "alivra",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "icon": "./assets/icon.png",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "app.alivra.budget",
-      "versionCode": 1,
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#FCE4ED",
         "foregroundImage": "./assets/foreground.png"
@@ -24,7 +24,20 @@
     },
     "plugins": [
       "expo-router",
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/foreground.png",
+          "imageWidth": 208,
+          "resizeMode": "contain",
+          "backgroundColor": "#FCE4ED",
+          "dark": {
+            "backgroundColor": "#19171D",
+            "image": "./assets/foreground.png"
+          }
+        }
+      ]
     ],
     "updates": {
       "enabled": false

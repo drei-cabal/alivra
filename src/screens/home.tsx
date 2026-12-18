@@ -116,15 +116,6 @@ export function Home() {
             }
           }
         })}
-
-      <Tap onPress={() => go('Preferences')}>
-        <View style={[s.row, { justifyContent: 'center' }]}>
-          <SymbolIcon name="tune" size={19} />
-          <Label color={t.accent} bold size={14}>
-            Customize overview
-          </Label>
-        </View>
-      </Tap>
     </>
   );
 }
