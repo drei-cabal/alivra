@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, ScrollView, View, useAnimatedValue } from 'react-native';
-import { accountTotals, deleteAccount } from '../ledger/balances';
+import { position, availableFunds, balanceWarnings, deleteAccount } from '../ledger/balances';
 import { total } from '../ledger/finance';
 import { nextId } from '../ledger/model';
 import { Action, Card, Field, Label, Line, Money, SymbolIcon, Tap, confirm, s, useApp } from './ui';
@@ -105,7 +105,8 @@ export function AccountLibrary() {
   );
   const current = tabs[index]!;
   const hidden = d.prefs.accountsHidden ?? d.prefs.hidden;
-  const amounts = accountTotals(d, today);
+  const { cash: amounts, reserved: reserves } = position(d, today);
+  const warnings = React.useMemo(() => balanceWarnings(d), [d]);
   const membership = new Map<number, number>();
   for (const group of groups) for (const id of group.members) membership.set(id, group.id);
   const rows = d.accounts.filter(
@@ -218,9 +219,7 @@ export function AccountLibrary() {
         {!rows.length && <Label muted>No accounts here.</Label>}
         {rows.map((a) => {
           const amount = amounts.get(a.id) ?? 0;
-          const reserved = total(
-            d.allocations.filter((x) => x.account_id === a.id && x.day <= today).map((x) => x.centavos),
-          );
+          const reserved = reserves.get(a.id) ?? 0;
           return (
             <Card key={a.id}>
               <Line
@@ -238,15 +237,25 @@ export function AccountLibrary() {
               >
                 <Money value={amount} hidden={hidden} size={18} />
               </Line>
+              {amount >= 0 && warnings.has(a.id) && <Label color={t.bad}>{warnings.get(a.id)}</Label>}
               {amount < 0 && (
                 <Label color={t.bad}>
                   Negative balance. Review history and correct the entries or add an adjustment.
                 </Label>
               )}
               {!!reserved && (
-                <Line title="Reserved for goals">
-                  <Money value={reserved} hidden={hidden} />
-                </Line>
+                <>
+                  <Line title="Available">
+                    <Money
+                      value={availableFunds(amount, reserved)}
+                      hidden={hidden}
+                      color={amount < reserved ? t.bad : t.text}
+                    />
+                  </Line>
+                  <Line title="Reserved for goals">
+                    <Money value={reserved} hidden={hidden} />
+                  </Line>
+                </>
               )}
               <View style={s.wrap}>
                 <Action title="History" onPress={() => go('History', a.id)} />
@@ -257,8 +266,9 @@ export function AccountLibrary() {
                     confirm(
                       'Are you sure you want to delete this account?',
                       a.name +
-                        ' will leave active totals. History stays available and linked schedules pause.',
-                      () => change((x) => deleteAccount(x, a.id)),
+                        ' will leave active totals. History stays available and linked schedules pause.' +
+                        (reserved ? ' Reserved goal funds in this account will be released.' : ''),
+                      () => change((x) => deleteAccount(x, a.id, today)),
                     )
                   }
                 />

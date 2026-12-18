@@ -1,8 +1,9 @@
+import { activeGoals } from '../ledger/savings';
 import React from 'react';
 import { View } from 'react-native';
 import { range } from '../ledger/calendar';
-import { dashboardTotal } from '../ledger/balances';
-import { recentEntries, report } from '../ledger/finance';
+import { position } from '../ledger/balances';
+import { loanTotals, recentEntries, report } from '../ledger/finance';
 import { Activity } from './activity';
 import { Progress, Schedule, schedules } from './plans';
 import { Card, Heading, Label, Line, Money, s, SymbolIcon, Tap, useApp } from './ui';
@@ -10,6 +11,8 @@ import { Card, Heading, Label, Line, Money, s, SymbolIcon, Tap, useApp } from '.
 export function Home() {
   const { d, t, today, go, prefs } = useApp();
   const p = d.prefs;
+  const { actual, held, available } = position(d, today);
+  const { debts, receivables, payLater } = loanTotals(d, today);
   const { income, expense, net } = report(d, range('month', today)[0], today);
   const recent = p.disabled.includes('Recent') ? [] : recentEntries(d, today);
   const due = schedules(d)
@@ -36,7 +39,17 @@ export function Home() {
                       <SymbolIcon name={p.hidden ? 'eye-off-outline' : 'eye-outline'} />
                     </Tap>
                   </View>
-                  <Money value={dashboardTotal(d, today)} size={36} />
+                  <Money value={actual} size={36} />
+                  {held !== 0 && (
+                    <>
+                      <Line title="Reserved for goals">
+                        <Money value={held} />
+                      </Line>
+                      <Line title="Available">
+                        <Money value={available} color={(available ?? 0) < 0 ? t.bad : t.text} />
+                      </Line>
+                    </>
+                  )}
                   <View style={s.between}>
                     <Label muted size={13}>
                       {p.excluded.length ? 'PHP · Included accounts' : 'PHP · All accounts'}
@@ -50,6 +63,21 @@ export function Home() {
                       </View>
                     </Tap>
                   </View>
+                  {debts !== 0 && (
+                    <Line title="Debt · all loans" onPress={() => go('Loans')}>
+                      <Money value={debts} />
+                    </Line>
+                  )}
+                  {payLater !== 0 && (
+                    <Line title="PayLater outstanding" onPress={() => go('PayLater')}>
+                      <Money value={payLater} />
+                    </Line>
+                  )}
+                  {receivables !== 0 && (
+                    <Line title="Receivables · all loans" onPress={() => go('Loans')}>
+                      <Money value={receivables} />
+                    </Line>
+                  )}
                 </Card>
               );
             case 'Cash flow':
@@ -79,7 +107,7 @@ export function Home() {
                     ))}
                   </View>
                   <View style={{ height: 1, backgroundColor: t.line }} />
-                  <Line title="Net cash flow">
+                  <Line title="Income less spending">
                     <Money value={net} color={net < 0 ? t.bad : t.good} />
                   </Line>
                 </Card>
@@ -105,7 +133,7 @@ export function Home() {
                 </Card>
               ) : null;
             default: {
-              const items = w === 'Budgets' ? d.budgets : d.goals;
+              const items = w === 'Budgets' ? d.budgets : activeGoals(d);
               return items.length ? (
                 <Card key={w}>
                   <Heading title={w} action="View all" onPress={() => go(w)} />

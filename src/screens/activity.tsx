@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
+import { availableFunds, combinedReserves } from '../ledger/balances';
+import { historyRows } from '../ledger/history';
+import { reservations } from '../ledger/savings';
 import { Entry } from '../ledger/model';
 import { range, validDay } from '../ledger/calendar';
 import { balance, delta, report } from '../ledger/finance';
@@ -27,23 +30,32 @@ export function Activity({ row: e }: { row: Entry }) {
   const cat = d.categories.find((x) => x.id === e.category_id);
   const loan = d.debts.find((x) => x.id === e.debt_id);
   const dest = d.accounts.find((x) => x.id === e.destination_id);
-  const title = e.note || cat?.name || loan?.name || e.kind.charAt(0).toUpperCase() + e.kind.slice(1);
-  const amount = e.account_id === null ? e.centavos : delta(e);
+  const title = loan?.provider
+    ? loan.name
+    : e.note || cat?.name || loan?.name || e.kind.charAt(0).toUpperCase() + e.kind.slice(1);
+  const amount = e.kind === 'purchase' ? -e.centavos : e.account_id === null ? e.centavos : delta(e);
   return (
     <Line
       icon={cat?.icon ?? (dest ? 'swap-horizontal' : loan ? 'hand-coin' : (a?.icon ?? 'wallet'))}
       color={cat?.color ?? a?.color}
       title={title}
-      sub={[(a?.name ?? 'No account') + (dest ? ' → ' + dest.name : ''), e.kind, e.day, e.tags]
+      sub={[
+        (e.kind === 'purchase'
+          ? 'PayLater · ' + loan?.provider + ' · No cash movement'
+          : (a?.name ?? 'External · No cash movement')) + (dest ? ' → ' + dest.name : ''),
+        loan?.provider && e.kind === 'repay' ? 'PayLater payment' : e.kind,
+        e.day,
+        e.tags,
+      ]
         .filter(Boolean)
         .join(' · ')}
       onPress={() =>
-        ['borrow', 'lend'].includes(e.kind)
+        ['borrow', 'lend', 'purchase'].includes(e.kind)
           ? edit({ table: 'debts', id: e.debt_id! })
           : edit({ table: 'ledger', id: e.id })
       }
     >
-      <Money value={dest ? e.centavos : amount} color={amount > 0 ? t.good : t.text} />
+      <Money value={dest ? e.centavos : amount} color={e.account_id && amount > 0 ? t.good : t.text} />
     </Line>
   );
 }
@@ -59,7 +71,7 @@ export function History({ account }: { account?: number }) {
     [end, to] = useState(''),
     [category, setCategory] = useState('');
   const [limit, more] = useState(40);
-  const rows = d.ledger
+  const rows = historyRows(d)
     .filter((e) => {
       if (
         (kind && e.kind !== kind) ||
@@ -79,6 +91,7 @@ export function History({ account }: { account?: number }) {
         d.accounts.find((a) => a.id === e.account_id)?.name,
         d.accounts.find((a) => a.id === e.destination_id)?.name,
         d.debts.find((x) => x.id === e.debt_id)?.name,
+        d.debts.find((x) => x.id === e.debt_id)?.provider,
       ]
         .join(' ')
         .toLowerCase()
@@ -115,6 +128,9 @@ export function History({ account }: { account?: number }) {
                 'lend',
                 'repay',
                 'collect',
+                'purchase',
+                'correction',
+                'savings',
               ]),
             ]}
           />
@@ -141,9 +157,45 @@ export function History({ account }: { account?: number }) {
           <Label muted>
             {rows.length} {rows.length === 1 ? 'record' : 'records'}
           </Label>
-          {rows.slice(0, limit).map((e) => (
-            <Activity key={e.id} row={e} />
-          ))}
+          {rows.slice(0, limit).map((e) =>
+            e.kind === 'correction' ? (
+              <Line key={'c' + e.id} icon="history" title={e.label} sub={e.day + ' · Activity only'}>
+                {e.centavos !== 0 && (
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Money value={e.centavos} />
+                    {e.updated !== null && e.updated !== e.centavos && (
+                      <>
+                        <Label muted>Changed to</Label>
+                        <Money value={e.updated} />
+                      </>
+                    )}
+                  </View>
+                )}
+              </Line>
+            ) : e.kind === 'savings' ? (
+              <Line
+                key={'s' + e.id}
+                icon="piggy-bank"
+                title={e.label}
+                sub={[
+                  e.day,
+                  d.accounts.find((a) => a.id === e.account_id)?.name,
+                  e.account_id ? 'Reserve only' : 'Target · Activity only',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                onPress={
+                  e.id < 0 && 'locked' in e && !e.locked
+                    ? () => edit({ table: 'allocations', id: -e.id })
+                    : undefined
+                }
+              >
+                <Money value={e.centavos} />
+              </Line>
+            ) : (
+              <Activity key={e.id} row={e} />
+            ),
+          )}
           {limit < rows.length && <Action title="Show more" onPress={() => more(limit + 40)} />}
         </Card>
       )}
@@ -239,6 +291,8 @@ export function Analytics() {
   const [account, set] = useState(''),
     [from, start] = useState(range('month', today)[0]),
     [to, end] = useState(today);
+  const held = reservations(d, to);
+  const reserved = account ? (held.get(+account) ?? 0) : combinedReserves(held.values());
   const r = report(d, from, to, Number(account));
   const peak = r.trend.reduce((m, [, n]) => Math.max(m, Math.abs(n)), 1);
   return (
@@ -253,15 +307,27 @@ export function Analytics() {
       ) : (
         <>
           <Card tinted>
-            <Label muted>Balance at {to}</Label>
+            <Label muted>
+              {account ? 'Balance' : 'All accounts including deleted'} at {to}
+            </Label>
             <Money value={balance(d, to, Number(account))} size={28} />
+            {reserved !== 0 && (
+              <>
+                <Line title="Reserved for goals">
+                  <Money value={reserved} />
+                </Line>
+                <Line title="Available">
+                  <Money value={availableFunds(balance(d, to, Number(account)), reserved)} />
+                </Line>
+              </>
+            )}
             <Line title="Income">
               <Money color={t.good} value={r.income} />
             </Line>
             <Line title="Spending">
               <Money value={r.expense} />
             </Line>
-            <Line title="Net cash flow">
+            <Line title="Income less spending">
               <Money value={r.net} />
             </Line>
           </Card>
@@ -278,7 +344,7 @@ export function Analytics() {
             ))}
           </Card>
           <Card>
-            <Heading title="Monthly cash flow" />
+            <Heading title="Monthly income less spending" />
             {!r.trend.length && <Label muted>No activity in this period.</Label>}
             {r.trend.map(([month, n]) => (
               <View key={month} style={{ gap: 7 }}>

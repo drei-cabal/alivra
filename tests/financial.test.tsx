@@ -17,7 +17,7 @@ import {
 import { backup, restore, toCsv, fromCsv } from '../src/ledger/exchange';
 import { schema } from '../src/ledger/schema';
 import { checkBalances, dashboardTotal, moveAccount, deleteAccount } from '../src/ledger/balances';
-import { migration2, migration3, save, load } from '../src/ledger/storage';
+import { migration2, migration3, migration4, migration5, save, load } from '../src/ledger/storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 const day = '2024-02-29';
@@ -135,7 +135,9 @@ it.each(['borrow', 'lend'] as const)('tracks unlinked %s and payments without mo
   expect(balance(d, day)).toBe(9650);
   expect(dashboardTotal(d, day)).toBe(9650);
   d.ledger[4]!.account_id = 1;
-  expect(() => validate(d)).toThrow(/linked/);
+  validate(d);
+  expect(balance(d, day)).toBe(side === 'borrow' ? 3650 : 15650);
+  expect(outstanding(d, 1, day)).toBe(3000);
 });
 it('keeps membership exclusive, exclusions local, and deleted history through backup', () => {
   const d = sample();
@@ -282,7 +284,7 @@ it('round trips CSV quotes, newlines, formulas and rejects invalid batches', () 
   expect(fromCsv(blank, toCsv(d))).toEqual(d);
   expect(() => fromCsv(blank, toCsv(d).replace('2024-02-29', '2023-02-29'))).toThrow();
   expect(blank.ledger).toHaveLength(0);
-  expect(() => restore(backup(d).replace('"version":3', '"version":99'))).toThrow();
+  expect(() => restore(backup(d).replace('"version":5', '"version":99'))).toThrow();
   d.ledger[0]!.account_id = 90;
   expect(() => restore(backup(d))).toThrow();
 });
@@ -318,9 +320,11 @@ it('migrates v1 without loss and restores atomically on real SQLite', async () =
     );
     sqlite.exec('UPDATE accounts SET archived=1');
     await db.withTransactionAsync(() => db.execAsync(migration3));
+    await db.withTransactionAsync(() => db.execAsync(migration4));
+    await db.withTransactionAsync(() => db.execAsync(migration5));
     const old = await load(db);
     expect(old.accounts[0]?.archived).toBe(0);
-    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
     expect(() =>
       sqlite.exec("INSERT INTO ledger(kind,day,centavos) VALUES('expense','2023-02-02',10)"),
     ).toThrow();
@@ -355,8 +359,8 @@ it('migrates v1 without loss and restores atomically on real SQLite', async () =
     await expect(save(db, scheduled, fresh)).rejects.toThrow(/Insufficient/);
     expect(await load(db)).toEqual(fresh);
     const edited = decode(fresh);
-    edited.debts.push({ id: 1, name: 'Outside', side: 'borrow', due: null });
-    edited.ledger.push(entry({ id: 4, account_id: null, kind: 'borrow', debt_id: 1, centavos: 500, day }));
+    edited.debts.push({ id: 1, name: 'Outside', side: 'borrow', due: null, provider: null });
+    edited.ledger.push(entry({ id: 4, account_id: 1, kind: 'borrow', debt_id: 1, centavos: 500, day }));
     edited.prefs.libraries.push({ id: 1, name: 'Daily', members: [1] });
     edited.prefs.excluded = [2];
     edited.ledger.splice(2, 1);
@@ -365,7 +369,8 @@ it('migrates v1 without loss and restores atomically on real SQLite', async () =
     edited.prefs.tabs.reverse();
     edited.prefs.widgets.reverse();
     edited.prefs.disabled = ['Upcoming'];
-    await save(db, edited, fresh);
+    Object.assign(edited, await save(db, edited, fresh));
+    expect(edited.corrections).toHaveLength(1);
     expect(await load(db)).toEqual(edited);
     const copy = backup(edited);
     await save(db, empty());

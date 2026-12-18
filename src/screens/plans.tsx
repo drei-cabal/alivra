@@ -1,7 +1,8 @@
+import { activeGoals } from '../ledger/savings';
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Data, Rule } from '../ledger/model';
-import { nextDue, outstanding, post, saved, spent } from '../ledger/finance';
+import { loanTotals, nextDue, outstanding, post, saved, spent } from '../ledger/finance';
 import {
   Action,
   Card,
@@ -27,9 +28,15 @@ export function PlanMenu() {
       {(
         [
           ['Budgets', 'chart-donut', d.budgets.length, 'Weekly, monthly and custom limits'],
-          ['Savings', 'piggy-bank', d.goals.length, 'Set money aside for goals'],
+          ['Savings', 'piggy-bank', activeGoals(d).length, 'Set money aside for goals'],
           ['Recurring', 'calendar-sync', d.rules.length, 'Review upcoming payments'],
-          ['Loans', 'hand-coin', d.debts.length, 'Track borrowing and lending'],
+          ['Loans', 'hand-coin', d.debts.filter((x) => !x.provider).length, 'Track borrowing and lending'],
+          [
+            'PayLater',
+            'credit-card-outline',
+            d.debts.filter((x) => x.provider).length,
+            'Purchases and payments',
+          ],
         ] as [Page, Glyph, number, string][]
       ).map(([name, icon, n, desc]) => (
         <Line key={name} icon={icon} title={name + ' · ' + n} sub={desc} onPress={() => go(name)} />
@@ -85,9 +92,9 @@ export function Progress({
 }
 
 export function Goals({ budgets = false }: { budgets?: boolean }) {
-  const { d, edit } = useApp();
+  const { d, edit, today } = useApp();
   const [open, set] = useState(0);
-  const items = budgets ? d.budgets : d.goals;
+  const items = budgets ? d.budgets : activeGoals(d);
   return (
     <>
       <Action
@@ -115,6 +122,12 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
               </Line>
               <View style={s.wrap}>
                 <Action title="Contribute" onPress={() => edit({ table: 'allocations', link: item.id })} />
+                {saved(d, item.id, today) > 0 && (
+                  <Action
+                    title="Withdraw"
+                    onPress={() => edit({ table: 'allocations', link: item.id, withdraw: true })}
+                  />
+                )}
                 <Action
                   title={open === item.id ? 'Close' : 'Contributions'}
                   onPress={() => set(open === item.id ? 0 : item.id)}
@@ -127,8 +140,12 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
                     <Line
                       key={a.id}
                       title={d.accounts.find((x) => x.id === a.account_id)!.name}
-                      sub={a.day}
-                      onPress={() => edit({ table: 'allocations', id: a.id })}
+                      sub={(a.centavos < 0 ? 'Withdrawal' : 'Contribution') + ' · ' + a.day}
+                      onPress={
+                        d.accounts.find((x) => x.id === a.account_id)?.archived
+                          ? undefined
+                          : () => edit({ table: 'allocations', id: a.id })
+                      }
                     >
                       <Money value={a.centavos} />
                     </Line>
@@ -144,22 +161,48 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
     </>
   );
 }
-export function Loans() {
+export function Loans({ payLater = false }: { payLater?: boolean }) {
   const { d, today, edit, go } = useApp();
   const [query, search] = useState('');
-  const matches = d.debts.filter((x) => x.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const { amounts } = loanTotals(d, today);
+  const matches = d.debts.filter(
+    (x) =>
+      !!x.provider === payLater &&
+      [x.name, x.provider].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+  );
   return (
     <>
-      <Action primary title="New loan" icon="plus" onPress={() => edit({ table: 'debts' })} />
-      <Field title="Search loans" value={query} set={search} placeholder="Person or organization" />
+      <Action
+        primary
+        title={payLater ? 'New purchase' : 'New loan'}
+        icon="plus"
+        onPress={() => edit({ table: 'debts', payLater })}
+      />
+      <Field
+        title={payLater ? 'Search PayLater' : 'Search loans'}
+        value={query}
+        set={search}
+        placeholder={payLater ? 'Product or provider' : 'Person or organization'}
+      />
       <Card>
-        {!matches.length && <Label muted>{query ? 'No matching loans.' : 'No loans yet.'}</Label>}
+        {!matches.length && (
+          <Label muted>
+            {payLater
+              ? query
+                ? 'No matching purchases.'
+                : 'No purchases yet.'
+              : query
+                ? 'No matching loans.'
+                : 'No loans yet.'}
+          </Label>
+        )}
         {matches.map((x) => (
-          <Tap key={x.id} onPress={() => go('Loan', x.id)} style={s.between}>
+          <Tap key={x.id} onPress={() => go(payLater ? 'Purchase' : 'Loan', x.id)} style={s.between}>
             <Label bold style={s.grow}>
               {x.name}
+              {payLater ? ' · ' + x.provider : ''}
             </Label>
-            <Money value={outstanding(d, x.id, today)} />
+            <Money value={amounts.get(x.id) ?? 0} />
           </Tap>
         ))}
       </Card>
@@ -167,14 +210,14 @@ export function Loans() {
   );
 }
 
-export function LoanDetail({ id }: { id: number }) {
+export function LoanDetail({ id, payLater = false }: { id: number; payLater?: boolean }) {
   const { d, today, edit, go, t } = useApp();
   const loan = d.debts.find((x) => x.id === id);
   const rows = d.ledger.filter((e) => e.debt_id === id);
-  const principal = rows.find((e) => e.kind === loan?.side);
+  const principal = rows.find((e) => e.kind === (payLater ? 'purchase' : loan?.side));
   React.useEffect(() => {
-    if (!loan) go('Loans');
-  }, [loan, go]);
+    if (!loan) go(payLater ? 'PayLater' : 'Loans');
+  }, [loan, go, payLater]);
   if (!loan || !principal) return null;
   const left = outstanding(d, id, today);
   const payments = rows
@@ -186,9 +229,15 @@ export function LoanDetail({ id }: { id: number }) {
       <Card tinted>
         <Heading title={loan.name} action="Edit" onPress={() => edit({ table: 'debts', id })} />
         <Label muted>
-          {loan.side === 'borrow' ? 'Borrowed' : 'Lent'} · {principal.day} · {account?.name ?? 'No account'}
+          {payLater
+            ? loan.provider + ' · ' + principal.day
+            : (loan.side === 'borrow' ? 'Borrowed' : 'Lent') +
+              ' · ' +
+              principal.day +
+              ' · ' +
+              (account?.name ?? 'No account')}
         </Label>
-        <Line title="Principal">
+        <Line title={payLater ? 'Purchase amount' : 'Principal'}>
           <Money value={principal.centavos} />
         </Line>
         <Line
@@ -203,7 +252,9 @@ export function LoanDetail({ id }: { id: number }) {
       {left > 0 && (
         <Action
           primary
-          title={loan.side === 'borrow' ? 'Record repayment' : 'Record collection'}
+          title={
+            payLater ? 'Record payment' : loan.side === 'borrow' ? 'Record repayment' : 'Record collection'
+          }
           onPress={() => edit({ table: 'ledger', link: id })}
         />
       )}

@@ -16,12 +16,20 @@ Open **Releases** and select a version. Download the signed APK and its checksum
 
 To update, save a private backup under **More → Data → Save backup** and install the newer signed APK over the existing app. Uninstalling can erase your records. Restoring a full backup replaces the current ledger. Check the preview before confirming.
 
-## Changes in 1.1.0
+## What's new in 1.2.0
+
+- **PayLater** under Plans tracks purchases by product and provider, due dates, outstanding balances and partial payments. A purchase counts toward spending and budgets once. Paying it reduces cash and the amount owed without creating a second expense.
+- **Savings** contributions reserve funds in the chosen account. Withdrawals make them available again. Use a transfer to move money between accounts.
+- **Available balances** now protect reserved funds when you spend, transfer money or pay down principal. Check **More → Data → Balance review** for existing shortfalls.
+- **Loans** require a destination account when borrowing and a source account when lending. Existing unlinked loans keep their original balances. Each payment can use a different account or **No account** for an external settlement. Enter principal only.
+- **History** distinguishes cash movements from savings activity and corrections. Home shows PayLater separately from loans.
+- **Backups** support importing formats 2 through 5. New backups use format 5, which older releases cannot read.
+
+## Earlier changes in 1.1.0
 
 - In Accounts, tap the folder to organize accounts into categories. Swipe between tabs or use search across all categories. Tap an account to move it or change **Include in dashboard total**. The Home and Accounts visibility buttons work independently.
 - Previously archived accounts return to the active list on upgrade. Review paused schedules before resuming them. Deleting an account preserves its history, removes it from active totals and pauses linked schedules.
 - Changes cannot create or worsen negative daily balances. Check flagged accounts for existing deficits. A rejected transaction leaves your records unchanged.
-- Under Plans → Loans, choose **No account** to track borrowing or lending without moving cash. Tap a loan to manage payments and view its history.
 - Full backup format 3 preserves account categories and deletion status. Version 2 backups remain readable and restore archived accounts to the active list. Older versions of Alivra cannot read version 3 backups.
 
 ## Privacy

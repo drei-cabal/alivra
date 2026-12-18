@@ -1,6 +1,8 @@
+import { validateSavings } from './savings';
 import { advance, range } from './calendar';
 import { Data, Entry, Rule, entry, nextId, keys, requireThat } from './model';
 
+const spending = (e: Entry) => e.kind === 'expense' || e.kind === 'purchase';
 export const flows = (e: Entry) => e.kind === 'income' || e.kind === 'expense';
 export function delta(e: Entry, account?: number) {
   if (e.account_id === null) return 0;
@@ -38,17 +40,21 @@ export function recentEntries(d: Data, today: string) {
 }
 export function report(d: Data, from: string, to: string, account?: number) {
   const rows = d.ledger.filter(
-    (e) => flows(e) && e.day >= from && e.day <= to && (!account || e.account_id === account),
+    (e) =>
+      (e.kind === 'income' || spending(e)) &&
+      e.day >= from &&
+      e.day <= to &&
+      (!account || e.account_id === account),
   );
   const income = total(rows.filter((e) => e.kind === 'income').map((e) => e.centavos));
-  const costs = rows.filter((e) => e.kind === 'expense');
+  const costs = rows.filter(spending);
   const expense = total(costs.map((e) => e.centavos));
   const groups = new Map<number | null, number>();
   const trend = new Map<string, number>();
   for (const e of costs) groups.set(e.category_id, (groups.get(e.category_id) ?? 0) + e.centavos);
   for (const e of rows) {
     const month = e.day.slice(0, 7);
-    trend.set(month, (trend.get(month) ?? 0) + delta(e));
+    trend.set(month, (trend.get(month) ?? 0) + (spending(e) ? -e.centavos : e.centavos));
   }
   return {
     income,
@@ -68,7 +74,7 @@ export function spent(d: Data, b: Data['budgets'][number], today: string) {
     d.ledger
       .filter(
         (e) =>
-          e.kind === 'expense' &&
+          spending(e) &&
           e.day >= start &&
           e.day <= end &&
           e.day <= today &&
@@ -80,22 +86,41 @@ export function spent(d: Data, b: Data['budgets'][number], today: string) {
 export function saved(d: Data, id: number, day: string) {
   return total(d.allocations.filter((a) => a.goal_id === id && a.day <= day).map((a) => a.centavos));
 }
+function principalDelta(e: Entry) {
+  return ['borrow', 'lend', 'purchase'].includes(e.kind) ? e.centavos : -e.centavos;
+}
 export function outstanding(d: Data, id: number, day: string) {
-  return total(
-    d.ledger
-      .filter((e) => e.debt_id === id && e.day <= day)
-      .map((e) => (['borrow', 'lend'].includes(e.kind) ? e.centavos : -e.centavos)),
-  );
+  return total(d.ledger.filter((e) => e.debt_id === id && e.day <= day).map(principalDelta));
+}
+
+export function loanTotals(d: Data, day: string) {
+  const amounts = new Map<number, number>();
+  for (const e of d.ledger)
+    if (e.debt_id && e.day <= day) {
+      const change = principalDelta(e);
+      amounts.set(e.debt_id, total([amounts.get(e.debt_id) ?? 0, change]));
+    }
+  // Record-only principal is outside the tracked cash bound.
+  function sum(side: 'borrow' | 'lend' | 'purchase') {
+    let amount = 0;
+    for (const debt of d.debts)
+      if ((debt.provider ? 'purchase' : debt.side) === side) {
+        amount += amounts.get(debt.id) ?? 0;
+        if (!Number.isSafeInteger(amount)) return null;
+      }
+    return amount;
+  }
+  return { payLater: sum('purchase'), debts: sum('borrow'), receivables: sum('lend'), amounts };
 }
 
 export function validate(d: Data) {
   for (const key of keys)
     requireThat(new Set(d[key].map((x) => x.id)).size === d[key].length, 'Duplicate ' + key + ' ID.');
-  for (const a of d.accounts) {
-    const reserved = total(d.allocations.filter((x) => x.account_id === a.id).map((x) => x.centavos));
-    requireThat(Number.isSafeInteger(reserved), 'Invalid allocation total.');
-  }
+  validateSavings(d);
   const accounts = new Set(d.accounts.map((a) => a.id));
+  for (const correction of d.corrections)
+    for (const id of [correction.account_id, correction.destination_id])
+      requireThat(id === null || accounts.has(id), 'Invalid correction account.');
   const assigned = new Set<number>();
   const names = new Set(['all accounts', 'uncategorized']);
   const libraries = new Set<number>();
@@ -109,7 +134,10 @@ export function validate(d: Data) {
       assigned.add(member);
     }
   }
-  requireThat(d.prefs.excluded.every(id => accounts.has(id)), 'Invalid dashboard account.');
+  requireThat(
+    d.prefs.excluded.every((id) => accounts.has(id)),
+    'Invalid dashboard account.',
+  );
   const cats = new Map(d.categories.map((c) => [c.id, c]));
   const checkCategory = (id: number | null, kind: string) => {
     if (id !== null) requireThat(cats.get(id)?.type === kind, 'Select a matching category.');
@@ -126,10 +154,6 @@ export function validate(d: Data) {
       'Check the budget dates.',
     );
   }
-  const goals = new Set(d.goals.map((g) => g.id));
-  for (const a of d.allocations)
-    requireThat(goals.has(a.goal_id) && accounts.has(a.account_id), 'Invalid savings link.');
-  for (const g of d.goals) saved(d, g.id, '9999-12-31');
   const rules = new Set(d.rules.map((r) => r.id));
   const dates = new Set<string>();
   const occurrences = new Set(d.occurrences.map((o) => o.id));
@@ -147,26 +171,29 @@ export function validate(d: Data) {
   const sums = new Map<string, number>();
   const add = (key: string, n: number) => sums.set(key, total([sums.get(key) ?? 0, n]));
   for (const e of d.ledger) {
-    requireThat(e.account_id === null ? ['borrow','lend','repay','collect'].includes(e.kind)
-      : accounts.has(e.account_id), 'Select an account.');
     requireThat(
-      e.centavos > 0 || ['adjustment', 'opening'].includes(e.kind),
-      'Expected a positive amount.',
+      e.account_id === null
+        ? ['purchase', 'borrow', 'lend', 'repay', 'collect'].includes(e.kind)
+        : accounts.has(e.account_id),
+      'Select an account.',
     );
+    requireThat(e.centavos > 0 || ['adjustment', 'opening'].includes(e.kind), 'Expected a positive amount.');
     requireThat(
       e.kind === 'transfer'
         ? e.destination_id && accounts.has(e.destination_id) && e.destination_id !== e.account_id
         : e.destination_id === null,
       'Select two different accounts for a transfer.',
     );
-    checkCategory(e.category_id, e.kind);
+    if (spending(e)) add('spending', e.centavos);
+    if (e.kind === 'purchase') requireThat(e.account_id === null, 'Purchases cannot deposit funds.');
+    checkCategory(e.category_id, e.kind === 'purchase' ? 'expense' : e.kind);
     if (e.kind === 'opening' && e.account_id !== null) {
       requireThat(!openings.has(e.account_id), 'Only one opening entry is allowed per account.');
       openings.add(e.account_id);
     }
     if (e.occurrence_id !== null)
       requireThat(flows(e) && occurrences.delete(e.occurrence_id), 'Duplicate or invalid posting.');
-    if (['borrow', 'lend', 'repay', 'collect'].includes(e.kind)) {
+    if (['purchase', 'borrow', 'lend', 'repay', 'collect'].includes(e.kind)) {
       const rows = e.debt_id === null ? undefined : loans.get(e.debt_id);
       requireThat(rows, 'Invalid loan link.');
       rows.push(e);
@@ -181,11 +208,18 @@ export function validate(d: Data) {
   }
   for (const debt of d.debts) {
     const rows = loans.get(debt.id)!;
-    const principal = rows.find((e) => e.kind === debt.side);
+    const kind = debt.provider ? 'purchase' : debt.side;
+    if (debt.provider) {
+      requireThat(debt.side === 'borrow' && debt.due, 'Enter a PayLater provider and due date.');
+      requireThat(
+        rows.every((row) => row.kind === 'purchase' || row.account_id !== null),
+        'Select a PayLater payment account.',
+      );
+    }
+    const principal = rows.find((e) => e.kind === kind);
     requireThat(principal, 'Loan needs a principal entry.');
     requireThat(!debt.due || debt.due >= principal.day, 'Due date precedes principal.');
-    requireThat(rows.every(e => (e.account_id === null) === (principal.account_id === null)),
-      'Principal and payments must both be linked or both be unlinked.');
+    requireThat(rows.filter((e) => e.kind === kind).length === 1, 'Loan needs exactly one principal.');
     const payment = debt.side === 'borrow' ? 'repay' : 'collect';
     requireThat(
       rows.every((e) => e === principal || (e.kind === payment && e.day >= principal.day)),
@@ -220,15 +254,21 @@ export function post(d: Data, r: Rule, day: string) {
   addOccurrence(d, r, day, nextId(d.ledger), nextId(d.occurrences));
 }
 function activeRule(d: Data, r: Rule) {
-  return !r.paused && d.accounts.some((a) => a.id === r.account_id && !a.archived) &&
-    (!r.category_id || d.categories.some((c) => c.id === r.category_id && !c.archived));
+  return (
+    !r.paused &&
+    d.accounts.some((a) => a.id === r.account_id && !a.archived) &&
+    (!r.category_id || d.categories.some((c) => c.id === r.category_id && !c.archived))
+  );
 }
 export function hasDue(d: Data, today: string) {
-  return d.prefs.auto && d.rules.some((r) => {
-    if (!activeRule(d, r)) return false;
-    const day = nextDue(d, r);
-    return !!day && day <= today;
-  });
+  return (
+    d.prefs.auto &&
+    d.rules.some((r) => {
+      if (!activeRule(d, r)) return false;
+      const day = nextDue(d, r);
+      return !!day && day <= today;
+    })
+  );
 }
 export function postDue(d: Data, today: string) {
   if (!d.prefs.auto) return;

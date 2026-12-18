@@ -102,14 +102,21 @@ function NavigationTab({ name, active, motion }: { name: TabName; active: boolea
       onPressOut={() => press(false)}
       onPress={() => go(name)}
       style={({ pressed }) => ({
-        flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 3,
+        flex: 1,
+        minHeight: 48,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 3,
         opacity: pressed ? 0.72 : 1,
       })}
     >
       <Animated.View style={{ paddingVertical: 4, paddingHorizontal: 13, transform: [{ scale }] }}>
         <Animated.View
           style={{
-            position: 'absolute', inset: 0, borderRadius: 18, backgroundColor: t.tint,
+            position: 'absolute',
+            inset: 0,
+            borderRadius: 18,
+            backgroundColor: t.tint,
             opacity: selected,
             transform: [{ scaleX: selected.interpolate({ inputRange: [0, 1], outputRange: [0.62, 1] }) }],
           }}
@@ -141,6 +148,10 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
       return <Goals budgets />;
     case 'Savings':
       return <Goals />;
+    case 'PayLater':
+      return <Loans payLater />;
+    case 'Purchase':
+      return <LoanDetail id={account!} payLater />;
     case 'Loan':
       return <LoanDetail id={account!} />;
     case 'Loans':
@@ -220,14 +231,16 @@ function PageContent({ page, account, back, motion }: PageProps & { motion: bool
         <PageBody page={page} account={account} />
       </ScrollView>
       {page === 'Home' && (
-        <View style={{paddingHorizontal:17,paddingVertical:8}}>
+        <View style={{ paddingHorizontal: 17, paddingVertical: 8 }}>
           <Tap
-            label={d.accounts.some(a=>!a.archived)?'New transaction':'Add your first account'}
-            style={{...s.row,backgroundColor:t.accent,borderRadius:17,minHeight:48}}
+            label={d.accounts.some((a) => !a.archived) ? 'New transaction' : 'Add your first account'}
+            style={{ ...s.row, backgroundColor: t.accent, borderRadius: 17, minHeight: 48 }}
             onPress={() => edit({ table: d.accounts.some((a) => !a.archived) ? 'ledger' : 'accounts' })}
           >
             <SymbolIcon name="plus" size={22} color={t.on} />
-            <Label bold color={t.on}>{d.accounts.some(a=>!a.archived)?'New transaction':'Add your first account'}</Label>
+            <Label bold color={t.on}>
+              {d.accounts.some((a) => !a.archived) ? 'New transaction' : 'Add your first account'}
+            </Label>
           </Tap>
         </View>
       )}
@@ -263,7 +276,8 @@ function Frame({ page, account, back }: PageProps) {
         {d.prefs.tabs.map((name) => {
           const active =
             page === name ||
-            (['Budgets', 'Savings', 'Loans', 'Loan', 'Recurring'].includes(page) && name === 'Plans') ||
+            (['Budgets', 'Savings', 'Loans', 'PayLater', 'Purchase', 'Loan', 'Recurring'].includes(page) &&
+              name === 'Plans') ||
             (['Preferences', 'Data', 'Analytics', 'Categories'].includes(page) && name === 'More');
           return <NavigationTab key={name} name={name} active={active} motion={motion} />;
         })}
@@ -312,12 +326,12 @@ export default function Workspace() {
   }, []);
   const back = useCallback(() => {
     if (page === 'Home') return false;
-    if (page === 'Loan') {
-      go('Loans');
+    if (page === 'Loan' || page === 'Purchase') {
+      go(page === 'Purchase' ? 'PayLater' : 'Loans');
       return true;
     }
     go(
-      ['Budgets', 'Savings', 'Loans', 'Recurring'].includes(page)
+      ['Budgets', 'Savings', 'Loans', 'PayLater', 'Recurring'].includes(page)
         ? 'Plans'
         : ['Analytics', 'Categories', 'Data', 'Preferences'].includes(page)
           ? 'More'

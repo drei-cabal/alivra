@@ -1,11 +1,9 @@
-import { moveAccount } from '../ledger/balances';
+import { initial, apply, removeRecord } from '../ledger/actions';
 import React, { useState } from 'react';
 import { Modal, ScrollView, View, KeyboardAvoidingView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, icons, entry, nextId, Entry, Data, Rule, requireThat } from '../ledger/model';
-import { decimal, parseAmount } from '../ledger/money';
-import { balance, total, postDue } from '../ledger/finance';
-import { validDay } from '../ledger/calendar';
+import { colors, icons } from '../ledger/model';
+import { fundingAccounts } from '../ledger/savings';
 import {
   Action,
   Choices,
@@ -21,218 +19,16 @@ import {
   useApp,
 } from './ui';
 
-type Form = Record<string, string>;
 const titles = {
   accounts: 'account',
   categories: 'category',
   ledger: 'transaction',
   budgets: 'budget',
   goals: 'savings goal',
-  allocations: 'contribution',
+  allocations: 'savings entry',
   debts: 'loan',
   rules: 'recurring entry',
 };
-function initial(d: Data, e: Editor, today: string): Form {
-  const row = d[e.table].find((x) => x.id === e.id);
-  const principal =
-    e.table === 'debts' && e.id
-      ? d.ledger.find((x) => x.debt_id === e.id && ['borrow', 'lend'].includes(x.kind))
-      : undefined;
-  const fields: Form = {
-    name: '',
-    type: e.table === 'accounts' ? 'Cash' : 'expense',
-    kind: 'expense',
-    side: 'borrow',
-    day: today,
-    icon: e.table === 'accounts' ? 'wallet' : 'basket',
-    color: colors[0],
-    account_id: String(e.account ?? d.accounts.find((a) => !a.archived)?.id ?? ''),
-    period: 'month',
-    unit: 'month',
-    step: '1',
-    start: today,
-    end: today,
-  };
-  for (const [k, v] of Object.entries({ ...row, ...principal })) if (v !== null) fields[k] = String(v);
-  if (e.table === 'accounts') {
-    fields.library = String(
-      d.prefs.libraries.find((group) => group.members.includes(e.id ?? 0))?.id ?? e.link ?? 0,
-    );
-    fields.include = d.prefs.excluded.includes(e.id ?? 0) ? 'no' : 'yes';
-  }
-  if (e.table === 'debts') fields.account_id = String(principal?.account_id ?? '');
-  if (e.table === 'ledger' && row && 'account_id' in row && row.account_id === null) fields.account_id = '';
-  if (e.table === 'ledger' && e.link) {
-    const loan = d.ledger.find((x) => x.debt_id === e.link && ['borrow', 'lend'].includes(x.kind));
-    fields.account_id = loan?.account_id
-      ? String(
-          d.accounts.find((a) => a.id === loan.account_id && !a.archived)?.id ??
-            d.accounts.find((a) => !a.archived)?.id ??
-            loan.account_id,
-        )
-      : '';
-  }
-  if (e.table === 'ledger' && e.link)
-    fields.kind = d.debts.find((x) => x.id === e.link)?.side === 'borrow' ? 'repay' : 'collect';
-  const amount = fields.centavos ?? fields.limit_amount ?? fields.target;
-  fields.amount = amount ? decimal(Number(amount)) : '';
-  return fields;
-}
-function apply(d: Data, e: Editor, f: Form, today: string) {
-  const id = e.id ?? nextId(d[e.table]);
-  const name = f.name!.trim(),
-    account_id = Number(f.account_id),
-    day = f.day!;
-  const amount = () => parseAmount(f.amount!);
-  const category_id = Number(f.category_id) || null;
-  const icon = f.icon as (typeof icons)[number],
-    color = f.color as (typeof colors)[number];
-  const details = { account_id, note: f.note?.trim() ?? '', tags: f.tags?.trim() ?? '' };
-  function put<T extends { id: number }>(list: T[], item: T) {
-    const i = list.findIndex((x) => x.id === item.id);
-    if (i < 0) list.push(item);
-    else list[i] = item;
-  }
-  if (!['ledger', 'allocations', 'rules'].includes(e.table)) requireThat(name, 'Enter a name.');
-  if (['ledger', 'allocations', 'debts'].includes(e.table))
-    requireThat(validDay(day), 'Enter a date as YYYY-MM-DD.');
-  const old = d.ledger.find((x) => x.id === id);
-  switch (e.table) {
-    case 'accounts': {
-      const a = d.accounts.find((x) => x.id === id);
-      requireThat(
-        !d.accounts.some((x) => x.id !== id && x.name.toLowerCase() === name.toLowerCase()),
-        'Choose a unique account name.',
-      );
-      put(d.accounts, {
-        id,
-        name,
-        icon,
-        color,
-        type: f.type as Data['accounts'][number]['type'],
-        archived: a?.archived ?? 0,
-      });
-      moveAccount(d, id, Number(f.library));
-      d.prefs.excluded = d.prefs.excluded.filter((value) => value !== id);
-      if (f.include === 'no') d.prefs.excluded.push(id);
-      if (!a && f.amount && !/^0+(\.00?)?$/.test(f.amount))
-        d.ledger.push(
-          entry({
-            id: nextId(d.ledger),
-            kind: 'opening',
-            account_id: id,
-            day,
-            centavos: parseAmount(f.amount, true),
-          }),
-        );
-      break;
-    }
-    case 'categories': {
-      const c = d.categories.find((x) => x.id === id);
-      requireThat(
-        !d.categories.some(
-          (x) => x.id !== id && x.type === f.type && x.name.toLowerCase() === name.toLowerCase(),
-        ),
-        'Choose a unique category name.',
-      );
-      put(d.categories, {
-        id,
-        name,
-        icon,
-        color,
-        type: f.type as 'expense' | 'income',
-        parent_id: Number(f.parent_id) || null,
-        archived: c?.archived ?? 0,
-        position: c?.position ?? d.categories.length + 1,
-      });
-      break;
-    }
-    case 'ledger': {
-      const kind = f.kind as Entry['kind'];
-      requireThat(!['borrow', 'lend'].includes(kind), 'Edit the principal from Loans.');
-      put(
-        d.ledger,
-        entry({
-          ...details,
-          account_id: account_id || null,
-          id,
-          day,
-          kind,
-          centavos: parseAmount(f.amount!, kind === 'adjustment' || kind === 'opening'),
-          destination_id: kind === 'transfer' ? Number(f.destination_id) : null,
-          category_id: ['income', 'expense'].includes(kind) ? category_id : null,
-          debt_id: old?.debt_id ?? e.link ?? null,
-          occurrence_id: old?.occurrence_id ?? null,
-        }),
-      );
-      break;
-    }
-    case 'budgets': {
-      const period = f.period as 'week' | 'month' | 'custom';
-      put(d.budgets, {
-        id,
-        name,
-        period,
-        category_id,
-        limit_amount: amount(),
-        start: period === 'custom' ? f.start! : null,
-        end: period === 'custom' ? f.end! : null,
-      });
-      break;
-    }
-    case 'goals':
-      put(d.goals, { id, name, target: amount(), deadline: f.deadline || null });
-      break;
-    case 'allocations': {
-      const goal_id = e.link ?? Number(f.goal_id);
-      const used = total(
-        d.allocations
-          .filter((x) => x.id !== id && x.account_id === account_id && x.day <= today)
-          .map((x) => x.centavos),
-      );
-      requireThat(
-        day <= today && amount() <= balance(d, today, account_id) - used,
-        'Choose an existing date and enough unallocated funds.',
-      );
-      put(d.allocations, { id, goal_id, account_id, centavos: amount(), day });
-      break;
-    }
-    case 'debts': {
-      const side = f.side as 'borrow' | 'lend';
-      put(d.debts, { id, name, side, due: f.due || null });
-      const p = d.ledger.find((x) => x.debt_id === id && ['borrow', 'lend'].includes(x.kind));
-      put(
-        d.ledger,
-        entry({
-          ...details,
-          account_id: account_id || null,
-          id: p?.id ?? nextId(d.ledger),
-          day,
-          kind: side,
-          centavos: amount(),
-          debt_id: id,
-        }),
-      );
-      break;
-    }
-    case 'rules': {
-      const r = d.rules.find((x) => x.id === id);
-      put(d.rules, {
-        id,
-        ...details,
-        category_id,
-        kind: f.kind as Rule['kind'],
-        unit: f.unit as Rule['unit'],
-        start: f.start!,
-        step: Number(f.step),
-        centavos: amount(),
-        paused: r?.paused ?? 0,
-      });
-      postDue(d, today);
-    }
-  }
-}
-
 export function Sheet({ editor: e }: { editor: Editor }) {
   const { d, t, today, change, edit, busy } = useApp();
   const insets = useSafeAreaInsets();
@@ -271,20 +67,41 @@ export function Sheet({ editor: e }: { editor: Editor }) {
       )}
     </>
   );
-  const src = d.accounts.filter(
-    (a) => !a.archived || (id && [f.account_id, f.destination_id].includes(String(a.id))),
-  );
-  const unlinkedPayment = k === 'ledger' && ['repay', 'collect'].includes(f.kind!) && !f.account_id;
+  const withdrawing = k === 'allocations' && f.withdraw === 'yes';
+  const src =
+    withdrawing && !id
+      ? fundingAccounts(d, e.link!, today)
+      : d.accounts.filter(
+          (a) => !a.archived || (id && [f.account_id, f.destination_id].includes(String(a.id))),
+        );
+  const purchase = k === 'debts' && (id ? !!d.debts.find((x) => x.id === id)?.provider : !!e.payLater);
+  const legacy =
+    k === 'debts' &&
+    id &&
+    d.ledger.some((x) => x.debt_id === id && ['borrow', 'lend'].includes(x.kind) && x.account_id === null);
+  const payLaterPayment =
+    k === 'ledger' && d.debts.some((x) => x.id === (e.link ?? Number(f.debt_id)) && !!x.provider);
+  const payment = k === 'ledger' && ['repay', 'collect'].includes(f.kind!);
   const account = (dest = false) =>
-    unlinkedPayment ? (
-      <Label muted>No linked account</Label>
-    ) : (
-      choose(dest ? 'destination_id' : 'account_id', dest ? 'To account' : 'Account', [
-        ...(k === 'debts' ? [['', 'No account'] as Option] : []),
+    choose(
+      dest ? 'destination_id' : 'account_id',
+      dest
+        ? 'To account'
+        : payment
+          ? f.kind === 'repay'
+            ? 'Payment account'
+            : 'Receiving account'
+          : k === 'debts'
+            ? f.side === 'borrow'
+              ? 'Destination account'
+              : 'Source account'
+            : 'Account',
+      [
+        ...(legacy || (payment && !payLaterPayment) ? [['', 'No account'] as Option] : []),
         ...src
           .filter((a) => !dest || String(a.id) !== f.account_id)
-          .map((a) => [String(a.id), a.name] as Option),
-      ])
+          .map((a) => [String(a.id), a.name + (a.archived ? ' (deleted)' : '')] as Option),
+      ],
     );
   const category = (kind: string) =>
     choose('category_id', 'Category', [
@@ -294,24 +111,21 @@ export function Sheet({ editor: e }: { editor: Editor }) {
         .sort((a, b) => a.position - b.position)
         .map((c) => [String(c.id), c.name] as Option),
     ]);
-  const needAccount = !unlinkedPayment && ['ledger', 'allocations', 'rules'].includes(k) && !src.length;
+  const needAccount =
+    (!payment || payLaterPayment) &&
+    (['ledger', 'allocations', 'rules'].includes(k) || (k === 'debts' && !purchase && !legacy)) &&
+    !src.length;
   const removable = !!id && !['accounts', 'categories', 'rules'].includes(k);
   const remove = () =>
     confirm(
-      'Delete ' + titles[k] + '?',
+      'Delete ' + (purchase ? 'PayLater purchase' : titles[k]) + '?',
       k === 'debts'
         ? 'Principal and all repayments will be removed from account history.'
         : k === 'goals'
           ? 'This releases all allocations for this goal.'
           : 'This removes the record from your ledger or plan.',
       async () => {
-        const ok = await change((x) => {
-          if (k === 'debts') x.ledger = x.ledger.filter((r) => r.debt_id !== id);
-          if (k === 'goals') x.allocations = x.allocations.filter((a) => a.goal_id !== id);
-          const list = x[k],
-            i = list.findIndex((r) => r.id === id);
-          if (i >= 0) list.splice(i, 1);
-        });
+        const ok = await change((x) => removeRecord(x, e, today));
         if (ok) close();
       },
     );
@@ -324,7 +138,16 @@ export function Sheet({ editor: e }: { editor: Editor }) {
       >
         <View style={[s.between, { paddingHorizontal: 20 }]}>
           <Label size={22} bold style={s.grow}>
-            {id ? 'Edit' : 'New'} {e.link && k === 'ledger' ? 'repayment' : titles[k]}
+            {id ? 'Edit' : 'New'}{' '}
+            {purchase
+              ? 'PayLater purchase'
+              : payment
+                ? f.kind === 'repay'
+                  ? 'repayment'
+                  : 'collection'
+                : withdrawing
+                  ? 'withdrawal'
+                  : titles[k]}
           </Label>
           <Tap label="Close" onPress={close} style={{ width: 46, alignItems: 'center' }}>
             <SymbolIcon name="close" />
@@ -336,7 +159,7 @@ export function Sheet({ editor: e }: { editor: Editor }) {
           ) : (
             <>
               {!['ledger', 'allocations', 'rules'].includes(k) &&
-                field('name', k === 'debts' ? 'Person or organization' : 'Name')}
+                field('name', purchase ? 'Product name' : k === 'debts' ? 'Person or organization' : 'Name')}
               {(k === 'accounts' || k === 'categories') && (
                 <>
                   {(k === 'accounts' || !id) &&
@@ -396,6 +219,11 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                           : ['expense', 'income', 'transfer', 'adjustment'],
                       ),
                     )}
+                  {payment && !payLaterPayment && (
+                    <Label muted>
+                      Principal only. No account records an external payment without moving tracked money.
+                    </Label>
+                  )}
                   {amount()}
                   {account()}
                   {f.kind === 'transfer' && account(true)}
@@ -431,19 +259,37 @@ export function Sheet({ editor: e }: { editor: Editor }) {
               {k === 'allocations' && (
                 <>
                   <Label muted>
-                    Reserve money already in this account. Your cash balance stays the same.
+                    {withdrawing
+                      ? 'Release reserved money in its funding account. This does not transfer cash.'
+                      : 'Reserve money already in this account. Your cash balance stays the same.'}
                   </Label>
                   {amount()}
                   {account()}
                 </>
               )}
-              {k === 'debts' && (
+              {purchase && (
+                <>
+                  {field('provider', 'Provider')}
+                  {amount('Purchase amount')}
+                  {category('expense')}
+                  {date('due', 'Due date')}
+                  <Label muted>
+                    Counted as spending on the purchase date. Payments reduce the balance owed.
+                  </Label>
+                </>
+              )}
+              {k === 'debts' && !purchase && (
                 <>
                   {!id &&
                     choose('side', 'Direction', [
                       ['borrow', 'I borrowed'],
                       ['lend', 'I lent'],
                     ])}
+                  <Label muted>
+                    {legacy
+                      ? 'Existing external loan. Linking it changes historical cash.'
+                      : 'Choose the account used for the principal. Payments can use another account.'}
+                  </Label>
                   {amount('Principal')}
                   {account()}
                   {date('due', 'Due date (optional)')}

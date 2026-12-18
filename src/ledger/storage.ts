@@ -1,9 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Data, Table, keys, tables, decode, defaults, requireThat } from './model';
+import { logCorrections } from './history';
+import { logSavings } from './savings';
 import { validate } from './finance';
 
 import { ledgerSchema } from './schema';
-import { checkBalances } from './balances';
+import { validateChange } from './balances';
 
 const ledgerColumns = `
 ALTER TABLE ledger ADD COLUMN category_id INTEGER REFERENCES categories(id);
@@ -15,8 +17,27 @@ CREATE UNIQUE INDEX one_posting ON ledger(occurrence_id) WHERE occurrence_id IS 
 CREATE INDEX by_debt ON ledger(debt_id) WHERE debt_id IS NOT NULL;
 `;
 
-export const migration3 = `
-UPDATE accounts SET archived=0;
+// Signed allocations reserve or release funds without moving cash.
+export const migration4 = `
+ALTER TABLE goals ADD COLUMN closed TEXT;
+ALTER TABLE allocations RENAME TO old_allocations;
+CREATE TABLE allocations (
+ id INTEGER PRIMARY KEY, goal_id INTEGER NOT NULL REFERENCES goals(id),
+ account_id INTEGER NOT NULL REFERENCES accounts(id),
+ centavos INTEGER NOT NULL CHECK(typeof(centavos)='integer' AND centavos<>0 AND centavos BETWEEN -9007199254740991 AND 9007199254740991),
+ day TEXT NOT NULL
+);
+INSERT INTO allocations SELECT id,goal_id,account_id,centavos,day FROM old_allocations;
+DROP TABLE old_allocations;
+CREATE TABLE savings_log (
+ id INTEGER PRIMARY KEY, day TEXT NOT NULL, account_id INTEGER REFERENCES accounts(id),
+ label TEXT NOT NULL, centavos INTEGER NOT NULL CHECK(typeof(centavos)='integer')
+);
+PRAGMA user_version=4;
+`;
+
+function rebuildLedger(purchases: boolean) {
+  return `
 DROP VIEW movements;
 DROP INDEX one_opening;
 DROP INDEX ledger_day;
@@ -24,13 +45,28 @@ DROP INDEX ledger_source;
 DROP INDEX ledger_destination;
 DROP INDEX one_posting;
 DROP INDEX by_debt;
-ALTER TABLE ledger RENAME TO ledger_v2;
-${ledgerSchema(true)}
+ALTER TABLE ledger RENAME TO previous_ledger;
+${ledgerSchema(true, purchases)}
 ${ledgerColumns}
 INSERT INTO ledger (id,account_id,destination_id,kind,centavos,day,category_id,debt_id,occurrence_id,note,tags)
-  SELECT id,account_id,destination_id,kind,centavos,day,category_id,debt_id,occurrence_id,note,tags FROM ledger_v2;
-DROP TABLE ledger_v2;
+  SELECT id,account_id,destination_id,kind,centavos,day,category_id,debt_id,occurrence_id,note,tags FROM previous_ledger;
+DROP TABLE previous_ledger;
+`;
+}
+export const migration3 = `
+UPDATE accounts SET archived=0;
+${rebuildLedger(false)}
 PRAGMA user_version=3;
+`;
+
+export const migration5 = `
+ALTER TABLE debts ADD COLUMN provider TEXT CHECK(provider IS NULL OR (side='borrow' AND due IS NOT NULL AND length(trim(provider))>0));
+CREATE TABLE corrections (
+ id INTEGER PRIMARY KEY, day TEXT NOT NULL, account_id INTEGER REFERENCES accounts(id),
+ destination_id INTEGER REFERENCES accounts(id), label TEXT NOT NULL, centavos INTEGER NOT NULL, updated INTEGER
+);
+${rebuildLedger(true)}
+PRAGMA user_version=5;
 `;
 
 export const migration2 = `
@@ -112,8 +148,11 @@ async function writeRows(db: SQLiteDatabase, key: Table, rows: Row[], prior?: Ro
 // from the compiled schema. Replacement and validation share a transaction.
 export async function save(db: SQLiteDatabase, input: unknown, prior?: Data) {
   const data = decode(input);
-  validate(data);
-  if (prior) checkBalances(prior, data);
+  if (prior) {
+    logSavings(prior, data);
+    logCorrections(prior, data);
+    validateChange(prior, data);
+  } else validate(data);
   await db.withTransactionAsync(async () => {
     await db.execAsync('PRAGMA defer_foreign_keys=ON;');
     for (const key of [...keys].reverse()) {
@@ -125,10 +164,7 @@ export async function save(db: SQLiteDatabase, input: unknown, prior?: Data) {
       }
     }
     for (const key of keys) await writeRows(db, key, data[key], prior?.[key]);
-    await db.runAsync(
-      'INSERT OR REPLACE INTO preferences(id,value) VALUES(1,?)',
-      JSON.stringify(data.prefs),
-    );
+    await db.runAsync('INSERT OR REPLACE INTO preferences(id,value) VALUES(1,?)', JSON.stringify(data.prefs));
     const broken = await db.getFirstAsync('PRAGMA foreign_key_check');
     requireThat(!broken, 'Broken database relationship.');
     if (!prior) {

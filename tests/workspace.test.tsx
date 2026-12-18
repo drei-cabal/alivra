@@ -4,7 +4,7 @@ import { confirmCredential } from '../modules/device-credential';
 import { defaults } from '../src/ledger/model';
 import Workspace from '../src/screens/workspace';
 import { schema } from '../src/ledger/schema';
-import { load, migration2, migration3 } from '../src/ledger/storage';
+import { load, migration2, migration3, migration4, migration5 } from '../src/ledger/storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 let mockDb: SQLiteDatabase;
@@ -66,7 +66,7 @@ it('preserves a locked ledger on older Android without requesting a mixed-mode f
 
 it('creates a cash account, records an expense and persists appearance on restart', async () => {
   const sqlite = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(':memory:');
-  sqlite.exec(schema + migration2 + migration3);
+  sqlite.exec(schema + migration2 + migration3 + migration4 + migration5);
   mockDb = {
     execAsync: async (s: string) => sqlite.exec(s),
     getFirstAsync: async (s: string) => sqlite.prepare(s).get(),
@@ -117,10 +117,32 @@ it('creates a cash account, records an expense and persists appearance on restar
     await input('Amount · PHP', '10');
     await tap('Save');
     expect(await screen.findByText('₱60.00')).toBeTruthy();
+    await tap('Withdraw');
+    await input('Amount · PHP', '4');
+    await tap('Save');
+    expect(await screen.findByText('₱64.00')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('History'));
+    for (const label of ['Goal created', 'Contribution', 'Withdrawal'])
+      expect(await screen.findByText(label + ' · Train ticket')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Home'));
+    expect(await screen.findByText('₱73.91')).toBeTruthy();
+    const failure = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      await fireEvent.press(screen.getByLabelText('New transaction'));
+      await input('Amount · PHP', '73.92');
+      await tap('Save');
+      await waitFor(() => expect(failure.mock.calls.at(-1)?.[1]).toMatch(/available/));
+      expect((await load(mockDb)).ledger).toHaveLength(2);
+      await fireEvent.press(screen.getByLabelText('Close'));
+    } finally {
+      failure.mockRestore();
+    }
     await fireEvent.press(screen.getByLabelText('Plans'));
     await tap('Loans · 0');
     await tap('New loan');
     await input('Person or organization', 'Sample');
+    expect(screen.queryByText('No account')).toBeNull();
+    await tap('Pocket');
     await input('Principal · PHP', '20');
     await tap('Save');
     await input('Search loans', 'no match');
@@ -130,6 +152,7 @@ it('creates a cash account, records an expense and persists appearance on restar
     await tap('Sample');
     expect(await screen.findByText('Payment history')).toBeTruthy();
     await tap('Record repayment');
+    await tap('No account');
     await input('Amount · PHP', '20');
     await tap('Save');
     expect(await screen.findByText('Settled')).toBeTruthy();
@@ -138,12 +161,37 @@ it('creates a cash account, records an expense and persists appearance on restar
     await waitFor(async () => expect((await load(mockDb)).prefs.accent).toBe('Mint'));
     await ui.unmount();
     await render(<Workspace />);
-    expect(await screen.findByText('₱79.91')).toBeTruthy();
+    expect(await screen.findByText('₱99.91')).toBeTruthy();
+    expect(screen.getByText('₱93.91')).toBeTruthy();
     const data = await load(mockDb);
     expect(data.ledger.map((e) => e.centavos)).toEqual([10001, 2010, 2000, 2000]);
     expect(data.ledger[1]?.category_id).toBe(2);
-    expect(data.ledger.slice(2).map((row) => row.account_id)).toEqual([null, null]);
+    expect(data.ledger.slice(2).map((row) => row.account_id)).toEqual([1, null]);
     const press = async (label: string) => fireEvent.press(await screen.findByLabelText(label));
+    await press('Plans');
+    await tap('PayLater · 0');
+    await tap('New purchase');
+    await input('Product name', 'Kettle');
+    await input('Provider', 'Flex');
+    await input('Purchase amount · PHP', '80');
+    await input('Due date', '2099-05-01');
+    await tap('Save');
+    await input('Search PayLater', 'absent');
+    expect(screen.queryByText('Kettle · Flex')).toBeNull();
+    await input('Search PayLater', 'flEx');
+    await tap('Kettle · Flex');
+    await tap('Record payment');
+    expect(screen.queryByText('No account')).toBeNull();
+    await input('Amount · PHP', '30');
+    await tap('Pocket');
+    await tap('Save');
+    expect(await screen.findByText('₱50.00')).toBeTruthy();
+    await press('Home');
+    expect(await screen.findByText('₱69.91')).toBeTruthy();
+    expect(screen.getByText('PayLater outstanding')).toBeTruthy();
+    await press('History');
+    expect(await screen.findAllByText('Kettle')).toHaveLength(2);
+    const afterPurchase = await load(mockDb);
     await press('Accounts');
     await press('Manage account categories');
     await input('New category', 'Group A');
@@ -197,7 +245,7 @@ it('creates a cash account, records an expense and persists appearance on restar
       expect(screen.queryByText('Pocket')).toBeNull();
       const deleted = await load(mockDb);
       expect(deleted.accounts[0]?.archived).toBe(1);
-      expect(deleted.ledger).toEqual(data.ledger);
+      expect(deleted.ledger).toEqual(afterPurchase.ledger);
     } finally {
       alert.mockRestore();
     }

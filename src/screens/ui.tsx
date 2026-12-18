@@ -1,7 +1,8 @@
 import React, { createContext, useContext } from 'react';
 import { Alert, Pressable, Text, TextInput, View, StyleSheet, TextStyle, ViewStyle } from 'react-native';
 import Icon from '@expo/vector-icons/MaterialCommunityIcons';
-import { Data, Prefs, Table, tabs } from '../ledger/model';
+import type { Editor } from '../ledger/actions';
+import { Data, Prefs, tabs } from '../ledger/model';
 import { pesos } from '../ledger/money';
 
 export const accents = {
@@ -53,9 +54,11 @@ export type Page =
   | 'Budgets'
   | 'Savings'
   | 'Loan'
+  | 'PayLater'
+  | 'Purchase'
   | 'Loans'
   | 'Recurring';
-export type Editor = { table: Exclude<Table, 'occurrences'>; id?: number; link?: number; account?: number };
+export type { Editor };
 export type App = {
   d: Data;
   t: ReturnType<typeof palette>;
@@ -195,11 +198,21 @@ export function Action({
     </Tap>
   );
 }
-export function Money({ value, size = 16, color, hidden }: { hidden?: boolean; value: number; size?: number; color?: string }) {
+export function Money({
+  value,
+  size = 16,
+  color,
+  hidden,
+}: {
+  hidden?: boolean;
+  value: number | null;
+  size?: number;
+  color?: string;
+}) {
   const { d } = useApp();
   return (
     <Label bold size={size} color={color} style={{ fontVariant: ['tabular-nums'], flexShrink: 1 }}>
-      {(hidden ?? d.prefs.hidden) ? '••••' : pesos(value)}
+      {(hidden ?? d.prefs.hidden) ? '••••' : value === null ? 'Outside exact range' : pesos(value)}
     </Label>
   );
 }

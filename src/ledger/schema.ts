@@ -2,15 +2,16 @@ export const schemaVersion = 1;
 
 // One transaction owns both sides of a transfer. Only opening entries and
 // adjustments accept signed amounts. All other directions follow from kind.
-export function ledgerSchema(optionalLoans: boolean) {
+export function ledgerSchema(optionalLoans: boolean, purchases = false) {
+  const debtKinds = "'borrow','lend','repay','collect'" + (purchases ? ",'purchase'" : '');
   return `
 CREATE TABLE ledger (
   id INTEGER PRIMARY KEY,
-  account_id INTEGER ${optionalLoans ? "" : "NOT NULL"} REFERENCES accounts(id) ON DELETE RESTRICT,
+  account_id INTEGER ${optionalLoans ? '' : 'NOT NULL'} REFERENCES accounts(id) ON DELETE RESTRICT,
   destination_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT,
   kind TEXT NOT NULL CHECK(kind IN (
     'opening','adjustment','income','expense','transfer',
-    'borrow','lend','repay','collect'
+    ${debtKinds}
   )),
   centavos INTEGER NOT NULL CHECK (
     typeof(centavos) = 'integer' AND centavos BETWEEN -9007199254740991 AND 9007199254740991
@@ -20,7 +21,8 @@ CREATE TABLE ledger (
     day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
     AND date(day,'+0 days') IS day AND day >= '0001-01-01'
   ),
-  CHECK (account_id IS NOT NULL OR kind IN ('borrow','lend','repay','collect')),
+  CHECK (account_id IS NOT NULL OR kind IN (${debtKinds})),
+  CHECK (kind <> 'purchase' OR account_id IS NULL),
   CHECK ((kind = 'transfer') = (destination_id IS NOT NULL)),
   CHECK (destination_id IS NULL OR destination_id <> account_id)
 );
@@ -54,5 +56,9 @@ PRAGMA user_version = 1;
 export const summarySql = `
   SELECT COALESCE(SUM(delta),0) AS balance,
     COALESCE(SUM(CASE WHEN kind='income' THEN delta ELSE 0 END),0) AS income,
-    COALESCE(SUM(CASE WHEN kind='expense' THEN -delta ELSE 0 END),0) AS expenses
-  FROM movements WHERE day <= ?`;
+    COALESCE(SUM(cost),0) AS expenses
+  FROM (
+    SELECT day, kind, delta, CASE WHEN kind='expense' THEN -delta ELSE 0 END AS cost FROM movements
+    UNION ALL
+    SELECT day, kind, 0, centavos FROM ledger WHERE kind='purchase'
+  ) WHERE day <= ?`;

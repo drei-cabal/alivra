@@ -2,6 +2,7 @@ import { isSecure } from '../../modules/device-credential';
 import React from 'react';
 import { Alert, Platform, View } from 'react-native';
 import { Directory, File } from 'expo-file-system';
+import { balanceWarnings } from '../ledger/balances';
 import { empty, Prefs } from '../ledger/model';
 import { backup, fromCsv, restore, toCsv } from '../ledger/exchange';
 import {
@@ -76,9 +77,7 @@ function Order({ group }: { group: 'widgets' | 'tabs' }) {
                 style={{ width: 40, alignItems: 'center' }}
                 onPress={() =>
                   prefs({
-                    disabled: hidden
-                      ? p.disabled.filter((x) => x !== text)
-                      : [...p.disabled, p.widgets[i]!],
+                    disabled: hidden ? p.disabled.filter((x) => x !== text) : [...p.disabled, p.widgets[i]!],
                   })
                 }
               >
@@ -125,15 +124,19 @@ export function Preferences() {
       </Card>
       <Card>
         <Toggle title="Hide Home amounts" on={p.hidden} flip={() => prefs({ hidden: !p.hidden })} />
-        {Number(Platform.Version) >= 30 ? <Toggle
-          title="Device lock"
-          sub="Ask for your Android PIN, pattern or password on cold launch. This does not encrypt the database."
-          on={p.lock}
-          flip={() => {
-            if (p.lock || isSecure()) prefs({ lock: !p.lock });
-            else Alert.alert('Screen lock required', 'Set an Android PIN, pattern or password first.');
-          }}
-        /> : <Label muted>Device lock requires Android 11 or newer.</Label>}
+        {Number(Platform.Version) >= 30 ? (
+          <Toggle
+            title="Device lock"
+            sub="Ask for your Android PIN, pattern or password on cold launch. This does not encrypt the database."
+            on={p.lock}
+            flip={() => {
+              if (p.lock || isSecure()) prefs({ lock: !p.lock });
+              else Alert.alert('Screen lock required', 'Set an Android PIN, pattern or password first.');
+            }}
+          />
+        ) : (
+          <Label muted>Device lock requires Android 11 or newer.</Label>
+        )}
         <Toggle
           title="Automatic posting"
           sub="Post all due occurrences when opening the app, including overdue ones."
@@ -157,7 +160,8 @@ export function Preferences() {
 }
 
 export function Files() {
-  const { d, change, busy } = useApp();
+  const { d, change, busy, go, t } = useApp();
+  const warnings = React.useMemo(() => balanceWarnings(d), [d]);
   async function transfer(mode: 'backup' | 'restore' | 'export' | 'import') {
     try {
       if (mode === 'backup' || mode === 'export') {
@@ -182,11 +186,25 @@ export function Files() {
       const count = data.ledger.length - (replace ? 0 : d.ledger.length);
       const commit = async () => {
         if (replace && data.prefs.lock && !isSecure()) {
-          Alert.alert('Restore canceled', 'This backup requires an Android 11 or newer PIN, pattern or password.');
+          Alert.alert(
+            'Restore canceled',
+            'This backup requires an Android 11 or newer PIN, pattern or password.',
+          );
           return;
         }
-        if (await change(() => {}, data))
-          Alert.alert('Saved', count + (count === 1 ? ' record ' : ' records ') + (replace ? 'restored.' : 'added.'));
+        if (
+          await (replace
+            ? change(() => {}, data)
+            : change((current) => {
+                const imported = fromCsv(current, text);
+                current.ledger = imported.ledger;
+                current.debts = imported.debts;
+              }))
+        )
+          Alert.alert(
+            'Saved',
+            count + (count === 1 ? ' record ' : ' records ') + (replace ? 'restored.' : 'added.'),
+          );
       };
       confirm(
         replace ? 'Replace all local data?' : 'Append CSV rows?',
@@ -208,8 +226,7 @@ export function Files() {
       <Card>
         <Heading title="Full backup" />
         <Label muted>
-          Save records and preferences as versioned JSON. Exports are readable files. Choose a private
-          folder.
+          Save records and preferences as versioned JSON. Exports are readable files. Choose a private folder.
         </Label>
         <Action
           title="Save backup"
@@ -233,6 +250,17 @@ export function Files() {
           onPress={() => transfer('export')}
         />
         <Action title="Import CSV" icon="upload" disabled={busy} onPress={() => transfer('import')} />
+      </Card>
+      <Card>
+        <Heading title="Balance review" />
+        {!warnings.size && <Label muted>No cash or savings shortfalls found across recorded dates.</Label>}
+        {d.accounts
+          .filter((a) => warnings.has(a.id))
+          .map((a) => (
+            <Line key={a.id} title={a.name} sub={warnings.get(a.id)} onPress={() => go('History', a.id)}>
+              <Label color={t.bad}>Review</Label>
+            </Line>
+          ))}
       </Card>
       <Action
         danger
