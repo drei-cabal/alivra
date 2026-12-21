@@ -4,7 +4,7 @@ import { confirmCredential } from '../modules/device-credential';
 import { defaults } from '../src/ledger/model';
 import Workspace from '../src/screens/workspace';
 import { schema } from '../src/ledger/schema';
-import { load, migration2, migration3, migration4, migration5 } from '../src/ledger/storage';
+import { load, migration2, migration3, migration4, migration5, migration6 } from '../src/ledger/storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 let mockDb: SQLiteDatabase;
@@ -66,7 +66,7 @@ it('preserves a locked ledger on older Android without requesting a mixed-mode f
 
 it('creates a cash account, records an expense and persists appearance on restart', async () => {
   const sqlite = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(':memory:');
-  sqlite.exec(schema + migration2 + migration3 + migration4 + migration5);
+  sqlite.exec(schema + migration2 + migration3 + migration4 + migration5 + migration6);
   mockDb = {
     execAsync: async (s: string) => sqlite.exec(s),
     getFirstAsync: async (s: string) => sqlite.prepare(s).get(),
@@ -156,7 +156,9 @@ it('creates a cash account, records an expense and persists appearance on restar
     await input('Amount · PHP', '20');
     await tap('Save');
     expect(await screen.findByText('Settled')).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText('Preferences'));
+    expect(screen.queryByLabelText('Preferences')).toBeNull();
+    await fireEvent.press(screen.getByLabelText('More'));
+    await tap('Preferences');
     await tap('Mint');
     await waitFor(async () => expect((await load(mockDb)).prefs.accent).toBe('Mint'));
     await ui.unmount();
@@ -194,6 +196,8 @@ it('creates a cash account, records an expense and persists appearance on restar
     const afterPurchase = await load(mockDb);
     await press('Accounts');
     await press('Manage account categories');
+    expect(await screen.findByText('Manage Categories')).toBeTruthy();
+    expect(screen.queryByLabelText('Delete category Uncategorized')).toBeNull();
     await input('New category', 'Group A');
     await tap('Add category');
     await press('Rename Group A');
@@ -205,12 +209,34 @@ it('creates a cash account, records an expense and persists appearance on restar
     await waitFor(async () =>
       expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Group B', 'Daily']),
     );
-    await press('Manage account categories');
+    const handle = screen.getByTestId('drag-1');
+    const touch = (pageY: number) => ({ nativeEvent: { pageY } });
+    await fireEvent(handle, 'responderGrant', touch(180));
+    await fireEvent(handle, 'responderMove', touch(60));
+    await fireEvent(handle, 'responderTerminate', touch(60));
+    expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Group B', 'Daily']);
+    await fireEvent(handle, 'responderGrant', touch(180));
+    await fireEvent(handle, 'responderMove', touch(60));
+    await fireEvent(handle, 'responderRelease', touch(60));
+    await waitFor(async () =>
+      expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Daily', 'Group B']),
+    );
+    await press('Back');
     await tap('Pocket');
     await fireEvent.press(screen.getAllByText('Daily').at(-1)!);
     await tap('No');
     await tap('Save');
     await waitFor(async () => expect((await load(mockDb)).prefs.excluded).toEqual([1]));
+    await press('Manage account categories');
+    await press('Hide Daily');
+    await waitFor(async () => expect((await load(mockDb)).prefs.libraries[0]?.hidden).toBe(true));
+    await press('Back');
+    expect(screen.queryByText('Daily')).toBeNull();
+    expect(screen.getByText('Pocket')).toBeTruthy();
+    const hidden = await load(mockDb);
+    expect(hidden.ledger).toEqual(afterPurchase.ledger);
+    expect(hidden.prefs.excluded).toEqual([1]);
+    expect(hidden.prefs.libraries[0]?.members).toEqual([1]);
     await tap('Uncategorized');
     expect(screen.queryByText('Pocket')).toBeNull();
     await press('Search accounts');
@@ -219,6 +245,10 @@ it('creates a cash account, records an expense and persists appearance on restar
     await input('Search all accounts', 'not found');
     expect(screen.queryByText('Pocket')).toBeNull();
     await press('Close search');
+    await press('Manage account categories');
+    await press('Show Daily');
+    await waitFor(async () => expect((await load(mockDb)).prefs.libraries[0]?.hidden).toBe(false));
+    await press('Back');
     await tap('Daily');
     expect(screen.getByText('Pocket')).toBeTruthy();
     await press('Hide account balances');
@@ -234,7 +264,7 @@ it('creates a cash account, records an expense and persists appearance on restar
       await act(async () => {
         await alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.();
       });
-      await press('Manage account categories');
+      await press('Back');
       await tap('Uncategorized');
       expect(screen.getByText('Pocket')).toBeTruthy();
       expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Group B']);

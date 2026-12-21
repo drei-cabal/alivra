@@ -48,6 +48,11 @@ export function palette(p: Prefs, dark: boolean) {
 export type Page =
   | (typeof tabs)[number]
   | 'Categories'
+  | 'Manage Categories'
+  | 'Parcels'
+  | 'Parcel'
+  | 'Shopping'
+  | 'Cart'
   | 'Analytics'
   | 'Preferences'
   | 'Data'

@@ -17,7 +17,7 @@ import {
 import { backup, restore, toCsv, fromCsv } from '../src/ledger/exchange';
 import { schema } from '../src/ledger/schema';
 import { checkBalances, dashboardTotal, moveAccount, deleteAccount } from '../src/ledger/balances';
-import { migration2, migration3, migration4, migration5, save, load } from '../src/ledger/storage';
+import { migration2, migration3, migration4, migration5, migration6, save, load } from '../src/ledger/storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 const day = '2024-02-29';
@@ -284,7 +284,7 @@ it('round trips CSV quotes, newlines, formulas and rejects invalid batches', () 
   expect(fromCsv(blank, toCsv(d))).toEqual(d);
   expect(() => fromCsv(blank, toCsv(d).replace('2024-02-29', '2023-02-29'))).toThrow();
   expect(blank.ledger).toHaveLength(0);
-  expect(() => restore(backup(d).replace('"version":5', '"version":99'))).toThrow();
+  expect(() => restore(backup(d).replace('"version":6', '"version":99'))).toThrow();
   d.ledger[0]!.account_id = 90;
   expect(() => restore(backup(d))).toThrow();
 });
@@ -322,9 +322,10 @@ it('migrates v1 without loss and restores atomically on real SQLite', async () =
     await db.withTransactionAsync(() => db.execAsync(migration3));
     await db.withTransactionAsync(() => db.execAsync(migration4));
     await db.withTransactionAsync(() => db.execAsync(migration5));
+    await db.withTransactionAsync(() => db.execAsync(migration6));
     const old = await load(db);
     expect(old.accounts[0]?.archived).toBe(0);
-    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
+    expect(sqlite.prepare('PRAGMA user_version').get()?.user_version).toBe(6);
     expect(() =>
       sqlite.exec("INSERT INTO ledger(kind,day,centavos) VALUES('expense','2023-02-02',10)"),
     ).toThrow();

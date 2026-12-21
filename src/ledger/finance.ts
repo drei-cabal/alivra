@@ -1,3 +1,4 @@
+import { validateCommerce } from './commerce';
 import { validateSavings } from './savings';
 import { advance, range } from './calendar';
 import { Data, Entry, Rule, entry, nextId, keys, requireThat } from './model';
@@ -117,6 +118,7 @@ export function validate(d: Data) {
   for (const key of keys)
     requireThat(new Set(d[key].map((x) => x.id)).size === d[key].length, 'Duplicate ' + key + ' ID.');
   validateSavings(d);
+  validateCommerce(d);
   const accounts = new Set(d.accounts.map((a) => a.id));
   for (const correction of d.corrections)
     for (const id of [correction.account_id, correction.destination_id])

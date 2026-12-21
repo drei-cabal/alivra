@@ -25,8 +25,9 @@ import { confirmCredential, isUnlocked } from '../../modules/device-credential';
 import { localDay } from '../ledger/calendar';
 import { load, save } from '../ledger/storage';
 import { App, Context, Editor, Glyph, Label, Page, palette, s, SymbolIcon, Tap, useApp } from './ui';
+import { Parcels, ParcelDetail, Shopping, Cart } from './commerce';
 import { Home } from './home';
-import { AccountLibrary } from './library';
+import { AccountLibrary, LibraryEditor } from './library';
 import { Categories, Analytics, History } from './activity';
 import { Goals, LoanDetail, Loans, PlanMenu, Recurring } from './plans';
 import { Files, More, Preferences } from './settings';
@@ -148,6 +149,14 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
       return <Goals budgets />;
     case 'Savings':
       return <Goals />;
+    case 'Parcels':
+      return <Parcels />;
+    case 'Parcel':
+      return <ParcelDetail id={account!} />;
+    case 'Shopping':
+      return <Shopping />;
+    case 'Cart':
+      return <Cart id={account!} />;
     case 'PayLater':
       return <Loans payLater />;
     case 'Purchase':
@@ -169,7 +178,8 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
 type PageProps = { page: Page; account?: number; back: () => void };
 
 function PageContent({ page, account, back, motion }: PageProps & { motion: boolean }) {
-  const { d, t, today, go, edit } = useApp();
+  const { d, t, today, edit } = useApp();
+  const [dragging, setDragging] = useState(false);
   const progress = useAnimatedValue(motion ? 0 : 1);
   useEffect(() => {
     if (!motion) {
@@ -214,21 +224,17 @@ function PageContent({ page, account, back, motion }: PageProps & { motion: bool
             {page === 'Home' ? 'Overview' : page}
           </Label>
         </View>
-        {page !== 'Preferences' && (
-          <Tap
-            label="Preferences"
-            style={{ width: 46, alignItems: 'center', backgroundColor: t.card, borderRadius: 18 }}
-            onPress={() => go('Preferences')}
-          >
-            <SymbolIcon name="cog-outline" />
-          </Tap>
-        )}
       </View>
       <ScrollView
+        scrollEnabled={!dragging}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 17, gap: t.gap, paddingBottom: 20 }}
       >
-        <PageBody page={page} account={account} />
+        {page === 'Manage Categories' ? (
+          <LibraryEditor setDragging={setDragging} />
+        ) : (
+          <PageBody page={page} account={account} />
+        )}
       </ScrollView>
       {page === 'Home' && (
         <View style={{ paddingHorizontal: 17, paddingVertical: 8 }}>
@@ -276,7 +282,20 @@ function Frame({ page, account, back }: PageProps) {
         {d.prefs.tabs.map((name) => {
           const active =
             page === name ||
-            (['Budgets', 'Savings', 'Loans', 'PayLater', 'Purchase', 'Loan', 'Recurring'].includes(page) &&
+            (page === 'Manage Categories' && name === 'Accounts') ||
+            ([
+              'Budgets',
+              'Savings',
+              'Loans',
+              'PayLater',
+              'Purchase',
+              'Loan',
+              'Parcels',
+              'Parcel',
+              'Shopping',
+              'Cart',
+              'Recurring',
+            ].includes(page) &&
               name === 'Plans') ||
             (['Preferences', 'Data', 'Analytics', 'Categories'].includes(page) && name === 'More');
           return <NavigationTab key={name} name={name} active={active} motion={motion} />;
@@ -326,12 +345,20 @@ export default function Workspace() {
   }, []);
   const back = useCallback(() => {
     if (page === 'Home') return false;
+    if (page === 'Manage Categories') {
+      go('Accounts');
+      return true;
+    }
+    if (page === 'Cart' || page === 'Parcel') {
+      go(page === 'Cart' ? 'Shopping' : 'Parcels');
+      return true;
+    }
     if (page === 'Loan' || page === 'Purchase') {
       go(page === 'Purchase' ? 'PayLater' : 'Loans');
       return true;
     }
     go(
-      ['Budgets', 'Savings', 'Loans', 'PayLater', 'Recurring'].includes(page)
+      ['Budgets', 'Savings', 'Loans', 'PayLater', 'Parcels', 'Shopping', 'Recurring'].includes(page)
         ? 'Plans'
         : ['Analytics', 'Categories', 'Data', 'Preferences'].includes(page)
           ? 'More'

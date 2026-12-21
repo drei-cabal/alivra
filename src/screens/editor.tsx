@@ -10,6 +10,7 @@ import {
   Editor,
   Field,
   Label,
+  Money,
   Option,
   options,
   s,
@@ -105,7 +106,7 @@ export function Sheet({ editor: e }: { editor: Editor }) {
     );
   const category = (kind: string) =>
     choose('category_id', 'Category', [
-      ['', k === 'budgets' ? 'All expenses' : 'Uncategorized'],
+      ...(receipt ? [] : [['', k === 'budgets' ? 'All expenses' : 'Uncategorized'] as Option]),
       ...d.categories
         .filter((c) => c.type === kind && (!c.archived || String(c.id) === f.category_id))
         .sort((a, b) => a.position - b.position)
@@ -115,21 +116,26 @@ export function Sheet({ editor: e }: { editor: Editor }) {
     (!payment || payLaterPayment) &&
     (['ledger', 'allocations', 'rules'].includes(k) || (k === 'debts' && !purchase && !legacy)) &&
     !src.length;
-  const removable = !!id && !['accounts', 'categories', 'rules'].includes(k);
+  const receipt = k === 'ledger' && id ? d.carts.find((c) => c.ledger_id === id) : undefined;
+  const linkedParcel = purchase && id ? d.parcels.find((p) => p.debt_id === id) : undefined;
+  const removable = !linkedParcel && !!id && !['accounts', 'categories', 'rules'].includes(k);
   const remove = () =>
     confirm(
       'Delete ' + (purchase ? 'PayLater purchase' : titles[k]) + '?',
       k === 'debts'
         ? 'Principal and all repayments will be removed from account history.'
-        : k === 'goals'
-          ? 'This releases all allocations for this goal.'
-          : 'This removes the record from your ledger or plan.',
+        : receipt
+          ? 'This reverses the expense and reopens its shopping cart.'
+          : k === 'goals'
+            ? 'This releases all allocations for this goal.'
+            : 'This removes the record from your ledger or plan.',
       async () => {
         const ok = await change((x) => removeRecord(x, e, today));
         if (ok) close();
       },
     );
-  const lockedKind = !!e.link || ['opening', 'repay', 'collect'].includes(f.kind!);
+  const lockedKind =
+    !!receipt || !!f.parcel_id || !!e.link || ['opening', 'repay', 'collect'].includes(f.kind!);
   return (
     <Modal visible animationType="slide" onRequestClose={close} statusBarTranslucent>
       <KeyboardAvoidingView
@@ -224,7 +230,28 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                       Principal only. No account records an external payment without moving tracked money.
                     </Label>
                   )}
-                  {amount()}
+                  {receipt ? (
+                    <>
+                      <Label bold>Shopping receipt</Label>
+                      {d.items
+                        .filter((item) => item.cart_id === receipt.id)
+                        .map((item) => (
+                          <View key={item.id}>
+                            <Label>{item.name}</Label>
+                            <View style={s.row}>
+                              <Label muted>{item.quantity} ×</Label>
+                              <Money value={item.centavos} />
+                              <Label muted>=</Label>
+                              <Money value={item.quantity * item.centavos} />
+                            </View>
+                          </View>
+                        ))}
+                      <Money value={Number(f.centavos)} />
+                      <Label muted>Delete this expense to reopen the cart and correct items.</Label>
+                    </>
+                  ) : (
+                    amount()
+                  )}
                   {account()}
                   {f.kind === 'transfer' && account(true)}
                   {['income', 'expense'].includes(f.kind!) && category(f.kind!)}
@@ -271,6 +298,12 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                 <>
                   {field('provider', 'Provider')}
                   {amount('Purchase amount')}
+                  {linkedParcel && (
+                    <Label muted>
+                      Changing this amount updates {linkedParcel.name} in Parcels. To delete the purchase,
+                      reverse its payments and unlink the parcel first.
+                    </Label>
+                  )}
                   {category('expense')}
                   {date('due', 'Due date')}
                   <Label muted>

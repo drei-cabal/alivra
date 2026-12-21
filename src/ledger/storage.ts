@@ -108,6 +108,28 @@ INSERT INTO categories(id,name,type,icon,color,archived,position) VALUES
 PRAGMA user_version=2;
 `;
 
+export const migration6 = `
+CREATE TABLE parcels(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
+  centavos INTEGER NOT NULL CHECK(centavos > 0), expected TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('Ordered','Shipped','Out for delivery','Delivered')),
+  debt_id INTEGER UNIQUE REFERENCES debts(id), prepaid INTEGER NOT NULL CHECK(prepaid IN (0,1)),
+  CHECK(prepaid=0 OR debt_id IS NULL)
+) STRICT;
+ALTER TABLE ledger ADD COLUMN parcel_id INTEGER REFERENCES parcels(id)
+  CHECK(parcel_id IS NULL OR (kind='expense' AND occurrence_id IS NULL));
+CREATE TABLE carts(
+  id INTEGER PRIMARY KEY, ledger_id INTEGER UNIQUE REFERENCES ledger(id), day TEXT NOT NULL
+) STRICT;
+CREATE TABLE items(
+  id INTEGER PRIMARY KEY, cart_id INTEGER NOT NULL REFERENCES carts(id), name TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK(quantity > 0), centavos INTEGER NOT NULL CHECK(centavos > 0),
+  removed INTEGER NOT NULL CHECK(removed IN (0,1))
+) STRICT;
+CREATE UNIQUE INDEX one_undo_per_cart ON items(cart_id) WHERE removed=1;
+PRAGMA user_version=6;
+`;
+
 export async function load(db: SQLiteDatabase) {
   const source: Record<string, unknown> = {};
   for (const key of keys) source[key] = await db.getAllAsync('SELECT * FROM ' + key + ' ORDER BY id');

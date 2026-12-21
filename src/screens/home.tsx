@@ -1,3 +1,4 @@
+import { deliveryReminder } from '../ledger/commerce';
 import { activeGoals } from '../ledger/savings';
 import React from 'react';
 import { View } from 'react-native';
@@ -15,6 +16,9 @@ export function Home() {
   const { debts, receivables, payLater } = loanTotals(d, today);
   const { income, expense, net } = report(d, range('month', today)[0], today);
   const recent = p.disabled.includes('Recent') ? [] : recentEntries(d, today);
+  const deliveries = d.parcels
+    .filter((row) => deliveryReminder(row, today))
+    .sort((a, b) => a.expected.localeCompare(b.expected));
   const due = schedules(d)
     .filter((x) => !x.r.paused && x.day)
     .slice(0, 3);
@@ -124,9 +128,22 @@ export function Home() {
                 </Card>
               );
             case 'Upcoming':
-              return due.length ? (
+              return due.length || deliveries.length ? (
                 <Card key={w}>
-                  <Heading title={w} action="Manage" onPress={() => go('Recurring')} />
+                  <Heading
+                    title={w}
+                    action="Manage"
+                    onPress={() => go(due.length ? 'Recurring' : 'Parcels')}
+                  />
+                  {deliveries.slice(0, 3).map((row) => (
+                    <Line
+                      key={'parcel' + row.id}
+                      icon="package-variant-closed"
+                      title={row.name}
+                      sub={deliveryReminder(row, today) + ' · ' + row.expected}
+                      onPress={() => go('Parcel', row.id)}
+                    />
+                  ))}
                   {due.map((x) => (
                     <Schedule key={x.r.id} {...x} />
                   ))}

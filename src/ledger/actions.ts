@@ -6,7 +6,7 @@ import { postDue } from './finance';
 import { validDay, localDay } from './calendar';
 
 export type Editor = {
-  table: Exclude<Table, 'occurrences' | 'savings_log' | 'corrections'>;
+  table: Exclude<Table, 'occurrences' | 'savings_log' | 'corrections' | 'parcels' | 'carts' | 'items'>;
   id?: number;
   link?: number;
   account?: number;
@@ -169,6 +169,7 @@ export function apply(d: Data, e: Editor, f: Form, today: string) {
           destination_id: kind === 'transfer' ? Number(f.destination_id) : null,
           category_id: ['income', 'expense'].includes(kind) ? category_id : null,
           debt_id: old?.debt_id ?? e.link ?? null,
+          parcel_id: old?.parcel_id ?? null,
           occurrence_id: old?.occurrence_id ?? null,
         }),
       );
@@ -216,6 +217,9 @@ export function apply(d: Data, e: Editor, f: Form, today: string) {
           account_id,
           side === 'borrow' ? 'Select a destination account.' : 'Select a source account.',
         );
+      const centavos = amount();
+      const parcel = purchase && d.parcels.find((row) => row.debt_id === id);
+      if (parcel) parcel.centavos = centavos;
       put(d.debts, { id, name, side: purchase ? 'borrow' : side, due: f.due || null, provider });
       put(
         d.ledger,
@@ -226,7 +230,7 @@ export function apply(d: Data, e: Editor, f: Form, today: string) {
           id: p?.id ?? nextId(d.ledger),
           day,
           kind: purchase ? 'purchase' : side,
-          centavos: amount(),
+          centavos,
           debt_id: id,
         }),
       );
@@ -253,6 +257,10 @@ export function apply(d: Data, e: Editor, f: Form, today: string) {
 export function removeRecord(x: Data, { table: k, id }: Editor, day = localDay()) {
   requireThat(id, 'Select a record.');
   requireThat(!['accounts', 'categories', 'rules'].includes(k), 'Use the dedicated management action.');
+  if (k === 'ledger') {
+    const cart = x.carts.find((c) => c.ledger_id === id);
+    if (cart) cart.ledger_id = null;
+  }
   if (k === 'debts') x.ledger = x.ledger.filter((r) => r.debt_id !== id);
   if (k === 'goals') {
     const goal = x.goals.find((g) => g.id === id);

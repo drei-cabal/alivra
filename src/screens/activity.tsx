@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
+import { DividedList } from './planRows';
 import { availableFunds, combinedReserves } from '../ledger/balances';
 import { historyRows } from '../ledger/history';
 import { reservations } from '../ledger/savings';
@@ -71,6 +72,7 @@ export function History({ account }: { account?: number }) {
     [end, to] = useState(''),
     [category, setCategory] = useState('');
   const [limit, more] = useState(40);
+  const receipts = new Map(d.carts.filter((c) => c.ledger_id).map((c) => [c.ledger_id, c.id]));
   const rows = historyRows(d)
     .filter((e) => {
       if (
@@ -87,6 +89,9 @@ export function History({ account }: { account?: number }) {
         e.kind,
         e.note,
         e.tags,
+        e.kind === 'expense' && receipts.has(e.id)
+          ? d.items.filter((i) => i.cart_id === receipts.get(e.id)).map((i) => i.name).join(' ')
+          : '',
         d.categories.find((c) => c.id === e.category_id)?.name,
         d.accounts.find((a) => a.id === e.account_id)?.name,
         d.accounts.find((a) => a.id === e.destination_id)?.name,
@@ -153,7 +158,7 @@ export function History({ account }: { account?: number }) {
       {(start && !validDay(start)) || (end && !validDay(end)) || (start && end && end < start) ? (
         <Label color={t.bad}>Check the filter dates.</Label>
       ) : (
-        <Card>
+        <DividedList>
           <Label muted>
             {rows.length} {rows.length === 1 ? 'record' : 'records'}
           </Label>
@@ -197,7 +202,7 @@ export function History({ account }: { account?: number }) {
             ),
           )}
           {limit < rows.length && <Action title="Show more" onPress={() => more(limit + 40)} />}
-        </Card>
+        </DividedList>
       )}
     </>
   );

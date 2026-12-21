@@ -1,3 +1,17 @@
+import {
+  cartTotal,
+  checkout,
+  deliveryReminder,
+  parcelPayments,
+  parcelRemaining,
+  payParcel,
+  removeItem,
+  saveItem,
+  saveParcel,
+  startCart,
+  undoItem,
+} from '../src/ledger/commerce';
+import { migration4, migration5 } from '../src/ledger/storage';
 import { historyRows, logCorrections } from '../src/ledger/history';
 import { validateChange } from '../src/ledger/balances';
 import { spent } from '../src/ledger/finance';
@@ -517,4 +531,143 @@ it('round trips PayLater CSV with identity checks and rejects duplicate purchase
   expect(imported).toEqual(source);
   expect(() => fromCsv(source, rows)).toThrow(/already in use/);
   expect(() => fromCsv(blank, rows.replace('Lamp', 'Other'))).toThrow(/do not match/);
+});
+
+const order = {
+  name: 'Lamp',
+  platform: 'Shop',
+  expected: future,
+  status: 'Ordered' as const,
+  prepaid: 0 as const,
+  debt_id: null,
+  centavos: 6000,
+};
+
+it('shares one PayLater obligation across screens and caps future settlements', () => {
+  const d = purchase();
+  saveParcel(d, { ...order, debt_id: 1 });
+  const p = d.parcels[0]!;
+  expect(deliveryReminder(p, day)).toBe('Expected tomorrow');
+  expect(deliveryReminder(p, future)).toBe('Expected today');
+  expect(deliveryReminder(p, '2026-03-02')).toMatch(/overdue/);
+  payParcel(d, 1, 1, null, 2000, day, 6000);
+  expect(() => payParcel(d, 1, 1, null, 2000, day, 6000)).toThrow(/changed/);
+  command(d, { table: 'ledger', link: 1 }, { account_id: '1', day: future, amount: '10' });
+  validateChange(purchase(), d);
+  expect(parcelRemaining(d, p, day)).toBe(4000);
+  expect(parcelRemaining(d, p)).toBe(3000);
+  expect(parcelPayments(d, p)).toHaveLength(2);
+  expect(outstanding(d, 1, future)).toBe(3000);
+  expect(position(d, day).available).toBe(1000);
+  expect(report(d, first, future).expense).toBe(6000);
+  expect(() => saveParcel(d, order, 1)).toThrow(/payment/);
+  const corrected = decode(d);
+  command(corrected, { table: 'debts', id: 1 }, { amount: '51.50' });
+  validateChange(d, corrected);
+  expect(parcelRemaining(corrected, corrected.parcels[0]!, day)).toBe(3150);
+  expect(report(corrected, first, future).expense).toBe(5150);
+  const duplicate = decode(d);
+  saveParcel(duplicate, { ...order, debt_id: 1 });
+  expect(() => restore(backup(duplicate))).toThrow(/already has/);
+  const orphan = decode(d);
+  removeRecord(orphan, { table: 'debts', id: 1 });
+  expect(() => validate(orphan)).toThrow(/linked/);
+  const upcoming = purchase();
+  upcoming.ledger.find((e) => e.kind === 'purchase')!.day = future;
+  saveParcel(upcoming, { ...order, debt_id: 1 });
+  expect(parcelRemaining(upcoming, upcoming.parcels[0]!, day)).toBe(0);
+  expect(parcelRemaining(upcoming, upcoming.parcels[0]!, future)).toBe(6000);
+});
+
+it('keeps delivery and prepaid orders independent and reverses direct payments exactly once', () => {
+  const d = reserve();
+  saveParcel(d, { ...order, prepaid: 1 });
+  expect(() => payParcel(d, 1, 1, null, 1, day, 0)).toThrow(/already paid/);
+  expect(() => saveParcel(d, order, 1)).toThrow(/payment/);
+  saveParcel(d, { ...order, status: 'Delivered', centavos: 3000 });
+  const p = d.parcels[1]!;
+  expect(deliveryReminder(p, day)).toBe('');
+  expect(parcelRemaining(d, p)).toBe(3000);
+  expect(() => payParcel(d, 2, 0, null, 1, day, 3000)).toThrow(/account/);
+  expect(() => payParcel(d, 2, 1, null, 3001, day, 3000)).toThrow(/outstanding/);
+  payParcel(d, 2, 1, null, 3000, day, 3000);
+  validateChange(reserve(), d);
+  expect(() => payParcel(d, 2, 1, null, 3000, day, 3000)).toThrow(/already paid/);
+  expect(report(d, first, day).expense).toBe(3000);
+  command(d, { table: 'ledger', id: 2 }, { amount: '29.99' });
+  expect(parcelRemaining(d, p)).toBe(1);
+  removeRecord(d, { table: 'ledger', id: 2 });
+  expect(parcelRemaining(d, p)).toBe(3000);
+  expect(position(d, day).available).toBe(3000);
+});
+
+it('keeps one undo per session and rejects unsafe totals, invalid receipts and duplicate checkout', () => {
+  const d = purchase();
+  const id = startCart(d, day);
+  saveItem(d, id, { name: 'A', quantity: 2, centavos: 1000 });
+  saveItem(d, id, { name: 'B', quantity: 3, centavos: 500 });
+  removeItem(d, id, 1);
+  removeItem(d, id, 2);
+  undoItem(d, id);
+  expect(cartTotal(d, id)).toBe(1500);
+  expect(() => undoItem(d, id)).toThrow();
+  expect(() => saveItem(d, id, { name: 'C', quantity: 1.1, centavos: 1 })).toThrow();
+  expect(() => saveItem(d, id, { name: 'C', quantity: 2, centavos: Number.MAX_SAFE_INTEGER })).toThrow();
+  expect(() => checkout(d, id, 1, 0, day, 1500)).toThrow(/category/);
+  expect(() => checkout(d, id, 1, 1, day, 1501)).toThrow(/changed/);
+  checkout(d, id, 1, 1, day, 1500);
+  expect(() => checkout(d, id, 1, 1, day, 1500)).toThrow(/closed/);
+  expect(() => removeItem(d, id, 2)).toThrow(/closed/);
+  expect(historyRows(d).filter((e) => e.kind === 'expense')).toHaveLength(1);
+  const invalid = decode(d);
+  invalid.items[0]!.centavos++;
+  expect(() => restore(backup(invalid))).toThrow(/receipt/);
+  removeRecord(d, { table: 'ledger', id: d.carts[0]!.ledger_id! });
+  expect(d.carts[0]!.ledger_id).toBeNull();
+  expect(position(d, day).available).toBe(3000);
+});
+
+it('upgrades v5, rejects reserved spending and rolls back an interrupted checkout on SQLite', async () => {
+  const { db, adapter } = database();
+  try {
+    db.exec(schema + migration2 + migration3 + migration4 + migration5);
+    db.exec(
+      "INSERT INTO accounts(name) VALUES('Wallet'); INSERT INTO ledger(account_id,kind,day,centavos) VALUES(1,'income','2026-02-01',12)",
+    );
+    await initialize(adapter);
+    await initialize(adapter);
+    const old = await load(adapter);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(6);
+    expect(position(old, day).actual).toBe(12);
+    const legacy = JSON.parse(backup(old));
+    legacy.version = 5;
+    for (const key of ['parcels', 'items', 'carts']) delete legacy.data[key];
+    delete legacy.data.ledger[0].parcel_id;
+    expect(restore(JSON.stringify(legacy))).toEqual(old);
+    const d = purchase();
+    saveParcel(d, order);
+    const id = startCart(d, day);
+    saveItem(d, id, { name: 'C', quantity: 1, centavos: 3001 });
+    const before = await save(adapter, d);
+    const over = decode(before);
+    checkout(over, id, 1, 1, day, 3001);
+    await expect(save(adapter, over, before)).rejects.toThrow(/Insufficient available/);
+    const direct = decode(before);
+    payParcel(direct, 1, 1, null, 3001, day, 6000);
+    await expect(save(adapter, direct, before)).rejects.toThrow(/Insufficient available/);
+    expect(await load(adapter)).toEqual(before);
+    const draft = decode(before);
+    saveItem(draft, id, { name: 'C', quantity: 3, centavos: 1000 }, 1);
+    checkout(draft, id, 1, 1, day, 3000);
+    db.exec("CREATE TRIGGER fault BEFORE INSERT ON ledger BEGIN SELECT RAISE(ABORT,'interrupt'); END");
+    await expect(save(adapter, draft, before)).rejects.toThrow(/interrupt/);
+    expect(await load(adapter)).toEqual(before);
+    db.exec('DROP TRIGGER fault');
+    const result = await save(adapter, draft, before);
+    expect(position(result, day).available).toBe(0);
+    expect(restore(backup(result))).toEqual(await load(adapter));
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    db.close();
+  }
 });

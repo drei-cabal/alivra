@@ -7,7 +7,6 @@ import {
   Action,
   Card,
   Field,
-  Tap,
   Heading,
   Label,
   Line,
@@ -20,11 +19,15 @@ import {
   Glyph,
 } from './ui';
 import { Activity } from './activity';
+import { DividedList } from './planRows';
+import { deliveryReminder } from '../ledger/commerce';
 
 export function PlanMenu() {
-  const { go, d } = useApp();
+  const { go, d, today } = useApp();
+  const incoming = d.parcels.filter((p) => p.status !== 'Delivered');
+  const reminders = incoming.filter((p) => deliveryReminder(p, today)).length;
   return (
-    <Card>
+    <DividedList>
       {(
         [
           ['Budgets', 'chart-donut', d.budgets.length, 'Weekly, monthly and custom limits'],
@@ -37,11 +40,23 @@ export function PlanMenu() {
             d.debts.filter((x) => x.provider).length,
             'Purchases and payments',
           ],
+          [
+            'Parcels',
+            'package-variant-closed',
+            incoming.length,
+            reminders ? 'Delivery reminders · ' + reminders : 'Track incoming orders',
+          ],
+          [
+            'Shopping',
+            'cart-outline',
+            d.carts.filter((c) => !c.ledger_id).length,
+            'Shopping lists and checkout',
+          ],
         ] as [Page, Glyph, number, string][]
       ).map(([name, icon, n, desc]) => (
         <Line key={name} icon={icon} title={name + ' · ' + n} sub={desc} onPress={() => go(name)} />
       ))}
-    </Card>
+    </DividedList>
   );
 }
 
@@ -184,7 +199,7 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
         set={search}
         placeholder={payLater ? 'Product or provider' : 'Person or organization'}
       />
-      <Card>
+      <DividedList>
         {!matches.length && (
           <Label muted>
             {payLater
@@ -197,15 +212,15 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
           </Label>
         )}
         {matches.map((x) => (
-          <Tap key={x.id} onPress={() => go(payLater ? 'Purchase' : 'Loan', x.id)} style={s.between}>
-            <Label bold style={s.grow}>
-              {x.name}
-              {payLater ? ' · ' + x.provider : ''}
-            </Label>
+          <Line
+            key={x.id}
+            title={payLater ? x.name + ' · ' + x.provider : x.name}
+            onPress={() => go(payLater ? 'Purchase' : 'Loan', x.id)}
+          >
             <Money value={amounts.get(x.id) ?? 0} />
-          </Tap>
+          </Line>
         ))}
-      </Card>
+      </DividedList>
     </>
   );
 }
@@ -258,13 +273,13 @@ export function LoanDetail({ id, payLater = false }: { id: number; payLater?: bo
           onPress={() => edit({ table: 'ledger', link: id })}
         />
       )}
-      <Card>
+      <DividedList>
         <Heading title="Payment history" />
         {!payments.length && <Label muted>No payments yet.</Label>}
         {payments.map((e) => (
           <Activity key={e.id} row={e} />
         ))}
-      </Card>
+      </DividedList>
     </>
   );
 }

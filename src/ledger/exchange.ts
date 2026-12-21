@@ -5,17 +5,22 @@ import { decimal, parseAmount } from './money';
 import { validate } from './finance';
 
 export function backup(d: Data) {
-  return JSON.stringify({ format: 'local-budget', version: 5, currency: 'PHP', data: d });
+  return JSON.stringify({ format: 'local-budget', version: 6, currency: 'PHP', data: d });
 }
 export function restore(text: string) {
   const value = JSON.parse(text.replace(/^\uFEFF/, ''));
   requireThat(
-    value?.format === 'local-budget' && [2, 3, 4, 5].includes(value.version) && value.currency === 'PHP',
+    value?.format === 'local-budget' && [2, 3, 4, 5, 6].includes(value.version) && value.currency === 'PHP',
     'Unsupported backup format or currency.',
   );
   requireThat(value.data && typeof value.data === 'object', 'Missing backup data.');
   if (value.version < 4 && !('savings_log' in value.data)) value.data.savings_log = [];
   if (value.version < 5 && !('corrections' in value.data)) value.data.corrections = [];
+  if (value.version < 6) {
+    for (const key of ['parcels', 'carts', 'items']) value.data[key] ??= [];
+    if (Array.isArray(value.data.ledger))
+      for (const row of value.data.ledger) row.parcel_id ??= null;
+  }
   const d = decode(value.data);
   if (value.version === 2) for (const a of d.accounts) a.archived = 0;
   validate(d);

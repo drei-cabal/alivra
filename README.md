@@ -16,7 +16,14 @@ Open **Releases** and select a version. Download the signed APK and its checksum
 
 To update, save a private backup under **More → Data → Save backup** and install the newer signed APK over the existing app. Uninstalling can erase your records. Restoring a full backup replaces the current ledger. Check the preview before confirming.
 
-## What's new in 1.2.0
+## What's new in 1.3.0
+
+- **Accounts → Manage Categories.** Create, rename, reorder, hide, or delete custom categories. Hidden categories keep their accounts and balances. Deleting a category moves its accounts to Uncategorized.
+- **Plans → Parcels.** Track orders, search by product or platform, and see delivery reminders in the app. Record direct payments or link an existing PayLater purchase to share its balance and payment history.
+- **Plans → Shopping.** Save unfinished carts, see running totals, and undo the last item removal. Checkout records one expense with an itemized receipt in History.
+- **Navigation.** Loans, PayLater, Parcels, and Shopping use consistent lists. Open app settings through **More → Preferences**.
+
+## Earlier changes in 1.2.0
 
 - **PayLater** under Plans tracks purchases by product and provider, due dates, outstanding balances and partial payments. A purchase counts toward spending and budgets once. Paying it reduces cash and the amount owed without creating a second expense.
 - **Savings** contributions reserve funds in the chosen account. Withdrawals make them available again. Use a transfer to move money between accounts.

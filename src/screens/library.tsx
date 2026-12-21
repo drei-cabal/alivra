@@ -5,11 +5,40 @@ import { total } from '../ledger/finance';
 import { nextId } from '../ledger/model';
 import { Action, Card, Field, Label, Line, Money, SymbolIcon, Tap, confirm, s, useApp } from './ui';
 
-function LibraryEditor() {
-  const { d, change } = useApp();
+export function LibraryEditor({ setDragging }: { setDragging: (active: boolean) => void }) {
+  const { d, change, t, busy } = useApp();
   const [name, setName] = useState('');
   const [editing, setEditing] = useState(0);
   const groups = d.prefs.libraries;
+  const heights = useRef(new Map<number, number>());
+  const start = useRef(0);
+  const offset = useAnimatedValue(0);
+  const [drag, setDrag] = useState<{ from: number; to: number }>();
+  const height = (index: number) => heights.current.get(groups[index]!.id) ?? 64;
+
+  function move(from: number, to: number) {
+    if (from === to || !groups[to]) return;
+    return change((x) => {
+      const list = x.prefs.libraries;
+      list.splice(to, 0, ...list.splice(from, 1));
+    });
+  }
+  // Measure wrapped labels rather than assuming a fixed row height.
+  function target(from: number, dy: number) {
+    const step = Math.sign(dy);
+    let to = from;
+    let distance = Math.abs(dy);
+    while (step && groups[to + step] && distance >= height(to + step) / 2) {
+      to += step;
+      distance -= height(to);
+    }
+    return to;
+  }
+  function endDrag() {
+    setDragging(false);
+    setDrag(undefined);
+    offset.setValue(0);
+  }
   function clear() {
     setEditing(0);
     setName('');
@@ -24,7 +53,7 @@ function LibraryEditor() {
     )
       clear();
   }
-  return (
+  const form = (
     <Card>
       <Field title={editing ? 'Rename category' : 'New category'} value={name} set={setName} />
       <View style={s.wrap}>
@@ -36,56 +65,134 @@ function LibraryEditor() {
         />
         {!!editing && <Action title="Cancel" onPress={clear} />}
       </View>
-      {groups.map((group, index) => (
-        <View key={group.id} style={s.row}>
-          <Tap
-            label={'Rename ' + group.name}
-            style={{ flex: 1 }}
-            onPress={() => {
-              setName(group.name);
-              setEditing(group.id);
-            }}
-          >
-            <Label bold>{group.name}</Label>
-            <Label muted size={12}>
-              Rename
-            </Label>
-          </Tap>
-          {[-1, 1].map((step) => (
-            <Tap
-              key={step}
-              disabled={!groups[index + step]}
-              label={'Move ' + group.name + (step < 0 ? ' up' : ' down')}
-              style={{ width: 42, alignItems: 'center' }}
-              onPress={() =>
-                change((x) => {
-                  const list = x.prefs.libraries;
-                  list.splice(index + step, 0, ...list.splice(index, 1));
-                })
-              }
-            >
-              <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
-            </Tap>
-          ))}
-          <Tap
-            label={'Delete category ' + group.name}
-            style={{ width: 42, alignItems: 'center' }}
-            onPress={() =>
-              confirm('Delete ' + group.name + '?', 'Accounts will move to Uncategorized.', async () => {
-                if (
-                  await change((x) => {
-                    x.prefs.libraries.splice(index, 1);
-                  })
-                )
-                  clear();
-              })
-            }
-          >
-            <SymbolIcon name="trash-can-outline" />
-          </Tap>
-        </View>
-      ))}
     </Card>
+  );
+  return (
+    <>
+      {!editing && form}
+      <Label muted>
+        All Accounts and Uncategorized stay visible. Hiding a tab keeps its accounts in All Accounts.
+      </Label>
+      {!!groups.length && (
+        <Card style={{ gap: 0, padding: 8 }}>
+          {groups.map((group, index) => {
+            const active = drag?.from === index;
+            const shift =
+              drag && index > drag.from && index <= drag.to
+                ? -height(drag.from)
+                : drag && index < drag.from && index >= drag.to
+                  ? height(drag.from)
+                  : 0;
+            return (
+              <Animated.View
+                key={group.id}
+                onLayout={(e) => heights.current.set(group.id, e.nativeEvent.layout.height)}
+                style={{
+                  backgroundColor: active ? t.tint : t.card,
+                  zIndex: active ? 1 : 0,
+                  borderTopWidth: index ? 1 : 0,
+                  borderColor: t.line,
+                  paddingVertical: 8,
+                  transform: [{ translateY: active ? offset : shift }],
+                }}
+              >
+                <View style={[s.row, { gap: 0 }]}>
+                  <View
+                    accessible={false}
+                    testID={'drag-' + group.id}
+                    style={{ width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}
+                    onStartShouldSetResponder={() => !busy && groups.length > 1}
+                    onResponderGrant={(e) => {
+                      start.current = e.nativeEvent.pageY;
+                      setDragging(true);
+                      setDrag({ from: index, to: index });
+                    }}
+                    onResponderMove={(e) => {
+                      const dy = e.nativeEvent.pageY - start.current;
+                      offset.setValue(dy);
+                      const to = target(index, dy);
+                      if (to !== drag?.to) setDrag({ from: index, to });
+                    }}
+                    onResponderTerminationRequest={() => false}
+                    onResponderTerminate={endDrag}
+                    onResponderRelease={(e) => {
+                      endDrag();
+                      move(index, target(index, e.nativeEvent.pageY - start.current));
+                    }}
+                  >
+                    <SymbolIcon name="drag-vertical" color={t.muted} />
+                  </View>
+                  <Tap
+                    label={'Rename ' + group.name}
+                    style={{ flex: 1 }}
+                    onPress={() => {
+                      setName(group.name);
+                      setEditing(group.id);
+                    }}
+                  >
+                    <Label bold>{group.name}</Label>
+                    <Label muted size={12}>
+                      {group.hidden ? 'Hidden · ' : ''}Rename
+                    </Label>
+                  </Tap>
+                </View>
+                <View style={[s.wrap, { justifyContent: 'space-between' }]}>
+                  {groups.length > 1 && (
+                    <View style={s.row}>
+                      {[-1, 1].map((step) => (
+                        <Tap
+                          key={step}
+                          disabled={!groups[index + step]}
+                          label={'Move ' + group.name + (step < 0 ? ' up' : ' down')}
+                          style={{ width: 48, minHeight: 48, alignItems: 'center' }}
+                          onPress={() => move(index, index + step)}
+                        >
+                          <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
+                        </Tap>
+                      ))}
+                    </View>
+                  )}
+                  <View style={s.row}>
+                    <Tap
+                      label={(group.hidden ? 'Show ' : 'Hide ') + group.name}
+                      style={{ width: 48, minHeight: 48, alignItems: 'center' }}
+                      onPress={() =>
+                        change((x) => {
+                          x.prefs.libraries.find((g) => g.id === group.id)!.hidden = !group.hidden;
+                        })
+                      }
+                    >
+                      <SymbolIcon name={group.hidden ? 'eye-off-outline' : 'eye-outline'} />
+                    </Tap>
+                    <Tap
+                      label={'Delete category ' + group.name}
+                      style={{ width: 48, minHeight: 48, alignItems: 'center' }}
+                      onPress={() =>
+                        confirm(
+                          'Delete ' + group.name + '?',
+                          'Accounts will move to Uncategorized.',
+                          async () => {
+                            if (
+                              await change((x) => {
+                                x.prefs.libraries = x.prefs.libraries.filter((g) => g.id !== group.id);
+                              })
+                            )
+                              clear();
+                          },
+                        )
+                      }
+                    >
+                      <SymbolIcon name="trash-can-outline" />
+                    </Tap>
+                  </View>
+                </View>
+                {editing === group.id && form}
+              </Animated.View>
+            );
+          })}
+        </Card>
+      )}
+    </>
   );
 }
 
@@ -93,12 +200,15 @@ export function AccountLibrary() {
   const { d, today, change, edit, go, t, prefs, motion } = useApp();
   const [selected, select] = useState(-1);
   const [query, search] = useState<string>();
-  const [manage, toggle] = useState(false);
   const strip = useRef<import('react-native').ScrollViewInstance>(null);
   const positions = useRef(new Map<number, number>());
   const offset = useAnimatedValue(0);
   const groups = d.prefs.libraries;
-  const tabs = [{ id: -1, name: 'All Accounts' }, ...groups, { id: 0, name: 'Uncategorized' }];
+  const tabs = [
+    { id: -1, name: 'All Accounts' },
+    ...groups.filter((g) => !g.hidden),
+    { id: 0, name: 'Uncategorized' },
+  ];
   const index = Math.max(
     0,
     tabs.findIndex((tab) => tab.id === selected),
@@ -179,13 +289,9 @@ export function AccountLibrary() {
         <Tap
           label="Manage account categories"
           style={{ width: 46, alignItems: 'center' }}
-          onPress={() => {
-            toggle(!manage);
-            select(-1);
-            search(undefined);
-          }}
+          onPress={() => go('Manage Categories')}
         >
-          <SymbolIcon name={manage ? 'close' : 'folder-edit-outline'} />
+          <SymbolIcon name="folder-edit-outline" />
         </Tap>
         <Tap
           label={query === undefined ? 'Search accounts' : 'Close search'}
@@ -202,7 +308,6 @@ export function AccountLibrary() {
           <SymbolIcon name={hidden ? 'eye-off-outline' : 'eye-outline'} />
         </Tap>
       </View>
-      {manage && <LibraryEditor />}
       {query !== undefined && (
         <Field title="Search all accounts" value={query} set={search} placeholder="Account name" />
       )}

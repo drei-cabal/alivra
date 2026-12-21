@@ -241,7 +241,8 @@ export function Files() {
         <Heading title="Transaction CSV" />
         <Label muted>
           Use the exported headers and YYYY-MM-DD dates. Match active account and category names. Linked
-          repayments need an existing loan. Use a full backup to move between devices.
+          repayments need an existing loan. CSV omits parcel links and shopping receipts. Use a full JSON
+          backup to move between devices.
         </Label>
         <Action
           title="Export CSV"
