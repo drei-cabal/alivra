@@ -1,11 +1,13 @@
+import { useConfirm } from './dialogs';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, ScrollView, View, useAnimatedValue } from 'react-native';
 import { position, availableFunds, balanceWarnings, deleteAccount } from '../ledger/balances';
 import { total } from '../ledger/finance';
 import { nextId } from '../ledger/model';
-import { Action, Card, Field, Label, Line, Money, SymbolIcon, Tap, confirm, s, useApp } from './ui';
+import { Action, Card, Field, Label, Line, Money, SymbolIcon, Tap, s, useApp } from './ui';
 
 export function LibraryEditor({ setDragging }: { setDragging: (active: boolean) => void }) {
+  const confirm = useConfirm();
   const { d, change, t, busy } = useApp();
   const [name, setName] = useState('');
   const [editing, setEditing] = useState(0);
@@ -197,6 +199,7 @@ export function LibraryEditor({ setDragging }: { setDragging: (active: boolean) 
 }
 
 export function AccountLibrary() {
+  const confirm = useConfirm();
   const { d, today, change, edit, go, t, prefs, motion } = useApp();
   const [selected, select] = useState(-1);
   const [query, search] = useState<string>();

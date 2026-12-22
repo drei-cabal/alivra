@@ -1,7 +1,10 @@
-import { render, screen, fireEvent } from '@testing-library/react-native';
+import { render, screen, fireEvent, within } from '@testing-library/react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { position } from '../src/ledger/balances';
+import { checkout, deleteCart, removeItem, saveItem, startCart } from '../src/ledger/commerce';
 import { initialize } from '../src/ledger/database';
 import { localDay } from '../src/ledger/calendar';
+import { historyRows } from '../src/ledger/history';
 import { load, save } from '../src/ledger/storage';
 import { entry } from '../src/ledger/model';
 import Workspace from '../src/screens/workspace';
@@ -76,6 +79,7 @@ it('persists a cart and undo across restart and closes checkout after exactly on
   await tap('Record expense');
   expect(await screen.findByText('Checked out')).toBeTruthy();
   expect(screen.queryByText('Checkout')).toBeNull();
+  expect(screen.queryByText('Delete session')).toBeNull();
   const saved = await load(mockDb);
   expect(saved.ledger).toHaveLength(2);
   expect(saved.ledger[1]).toMatchObject({ centavos: 5050, kind: 'expense', category_id: 1 });
@@ -83,6 +87,64 @@ it('persists a cart and undo across restart and closes checkout after exactly on
   await press('History');
   await tap('Shopping · #1');
   expect(await screen.findByText(/Tea/)).toBeTruthy();
+  await tap('Delete');
+  const dialog = within(await screen.findByTestId('alivra-dialog'));
+  expect(dialog.getByText('This reverses the expense and reopens its shopping cart.')).toBeTruthy();
+  await fireEvent.press(dialog.getByRole('button', { name: 'Delete' }));
+  expect(await screen.findByText(/Deleted · expense · Shopping/)).toBeTruthy();
+  const reversed = await load(mockDb);
+  expect(reversed.ledger).toEqual(saved.ledger.slice(0, 1));
+  expect(reversed.carts[0]?.ledger_id).toBeNull();
+  expect(reversed.items).toEqual(saved.items);
+  expect(reversed.corrections.at(-1)?.centavos).toBe(5050);
+});
+
+it('confirms unfinished session deletion and preserves the completed receipt and balance', async () => {
+  const d = await load(mockDb);
+  const day = localDay();
+  const completed = startCart(d, day);
+  saveItem(d, completed, { name: 'Coffee', quantity: 1, centavos: 1250 });
+  checkout(d, completed, 1, 1, day, 1250);
+  const draft = startCart(d, day);
+  saveItem(d, draft, { name: 'Rice', quantity: 1, centavos: 3750 });
+  saveItem(d, draft, { name: 'Juice', quantity: 1, centavos: 1250 });
+  removeItem(d, draft, d.items.at(-1)!.id);
+  const before = await save(mockDb, d);
+
+  await render(<Workspace />);
+  await press('Plans');
+  await tap('Shopping · 1');
+  await tap('Rice');
+  await tap('Delete session');
+  expect(await screen.findByText('Delete shopping session?')).toBeTruthy();
+  await tap('Cancel');
+  expect(await screen.findByText('Undo removal')).toBeTruthy();
+  expect(await load(mockDb)).toEqual(before);
+  await tap('Delete session');
+  await tap('Delete');
+  expect(await screen.findByText('Start Shopping')).toBeTruthy();
+  expect(screen.queryByText('Rice')).toBeNull();
+
+  const after = await load(mockDb);
+  expect(after).toEqual({
+    ...before,
+    carts: before.carts.filter((cart) => cart.id === completed),
+    items: before.items.filter((item) => item.cart_id === completed),
+  });
+  expect(position(after, day).cash.get(1)).toBe(8750);
+  expect(historyRows(after)).toEqual(historyRows(before));
+  expect(() => deleteCart(after, completed)).toThrow('This shopping session is closed.');
+});
+
+it('rolls back deleted items if removing the unfinished session fails', async () => {
+  const d = await load(mockDb);
+  const id = startCart(d, localDay());
+  saveItem(d, id, { name: 'Rice', quantity: 1, centavos: 3750 });
+  const before = await save(mockDb, d);
+  deleteCart(d, id);
+  sql.exec("CREATE TRIGGER fail_delete BEFORE DELETE ON carts BEGIN SELECT RAISE(ABORT, 'Delete failed'); END");
+  await expect(save(mockDb, d, before)).rejects.toThrow('Delete failed');
+  expect(await load(mockDb)).toEqual(before);
 });
 
 async function newParcel() {

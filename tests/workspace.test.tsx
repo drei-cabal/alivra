@@ -1,5 +1,5 @@
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react-native';
-import { Alert, Platform } from 'react-native';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 import { confirmCredential } from '../modules/device-credential';
 import { defaults } from '../src/ledger/model';
 import Workspace from '../src/screens/workspace';
@@ -18,7 +18,6 @@ jest.mock('react-native-safe-area-context', () => ({
 
 it('keeps a locked ledger hidden on cancellation or native failure until a credential succeeds', async () => {
   const version = Object.getOwnPropertyDescriptor(Platform, 'Version')!;
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const confirm = jest.mocked(confirmCredential);
   confirm
     .mockResolvedValueOnce(false)
@@ -32,9 +31,10 @@ it('keeps a locked ledger hidden on cancellation or native failure until a crede
     Object.defineProperty(Platform, 'Version', { configurable: true, value: 36 });
     await render(<Workspace />);
     const unlock = await screen.findByText('Unlock records');
-    for (let i = 1; i <= 2; i++) {
+    for (let i = 0; i < 2; i++) {
       await fireEvent.press(unlock);
-      await waitFor(() => expect(alert).toHaveBeenCalledTimes(i));
+      expect(await screen.findByText('Still locked')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'OK' }));
       expect(screen.queryByText('Total balance')).toBeNull();
     }
     await fireEvent.press(unlock);
@@ -42,7 +42,6 @@ it('keeps a locked ledger hidden on cancellation or native failure until a crede
     expect(confirm).toHaveBeenCalledTimes(3);
   } finally {
     Object.defineProperty(Platform, 'Version', version);
-    alert.mockRestore();
   }
 });
 
@@ -126,17 +125,14 @@ it('creates a cash account, records an expense and persists appearance on restar
       expect(await screen.findByText(label + ' · Train ticket')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Home'));
     expect(await screen.findByText('₱73.91')).toBeTruthy();
-    const failure = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    try {
-      await fireEvent.press(screen.getByLabelText('New transaction'));
-      await input('Amount · PHP', '73.92');
-      await tap('Save');
-      await waitFor(() => expect(failure.mock.calls.at(-1)?.[1]).toMatch(/available/));
-      expect((await load(mockDb)).ledger).toHaveLength(2);
-      await fireEvent.press(screen.getByLabelText('Close'));
-    } finally {
-      failure.mockRestore();
-    }
+    await fireEvent.press(screen.getByLabelText('New transaction'));
+    await input('Amount · PHP', '73.92');
+    await tap('Save');
+    expect(await screen.findByText('Could not save')).toBeTruthy();
+    expect(await screen.findByText(/Insufficient available balance/)).toBeTruthy();
+    expect((await load(mockDb)).ledger).toHaveLength(2);
+    await fireEvent.press(screen.getByRole('button', { name: 'OK' }));
+    await fireEvent.press(screen.getByLabelText('Close'));
     await fireEvent.press(screen.getByLabelText('Plans'));
     await tap('Loans · 0');
     await tap('New loan');
@@ -254,31 +250,27 @@ it('creates a cash account, records an expense and persists appearance on restar
     await press('Hide account balances');
     await waitFor(async () => expect((await load(mockDb)).prefs.accountsHidden).toBe(true));
     expect((await load(mockDb)).prefs.hidden).toBe(false);
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    try {
-      await tap('Delete');
-      expect(alert.mock.calls.at(-1)?.[0]).toBe('Are you sure you want to delete this account?');
-      expect((await load(mockDb)).accounts[0]?.archived).toBe(0);
-      await press('Manage account categories');
-      await press('Delete category Daily');
-      await act(async () => {
-        await alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.();
-      });
-      await press('Back');
-      await tap('Uncategorized');
-      expect(screen.getByText('Pocket')).toBeTruthy();
-      expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Group B']);
-      await tap('Delete');
-      await act(async () => {
-        await alert.mock.calls.at(-1)?.[2]?.[1]?.onPress?.();
-      });
-      expect(screen.queryByText('Pocket')).toBeNull();
-      const deleted = await load(mockDb);
-      expect(deleted.accounts[0]?.archived).toBe(1);
-      expect(deleted.ledger).toEqual(afterPurchase.ledger);
-    } finally {
-      alert.mockRestore();
-    }
+    const dialogAction = async (name: string) =>
+      fireEvent.press(within(await screen.findByTestId('alivra-dialog')).getByRole('button', { name }));
+    await tap('Delete');
+    expect(await screen.findByText('Are you sure you want to delete this account?')).toBeTruthy();
+    await dialogAction('Cancel');
+    expect((await load(mockDb)).accounts[0]?.archived).toBe(0);
+    await press('Manage account categories');
+    await press('Delete category Daily');
+    await dialogAction('Delete');
+    await waitFor(async () =>
+      expect((await load(mockDb)).prefs.libraries.map((g) => g.name)).toEqual(['Group B']),
+    );
+    await press('Back');
+    await tap('Uncategorized');
+    expect(screen.getByText('Pocket')).toBeTruthy();
+    await tap('Delete');
+    await dialogAction('Delete');
+    await waitFor(() => expect(screen.queryByText('Pocket')).toBeNull());
+    const deleted = await load(mockDb);
+    expect(deleted.accounts[0]?.archived).toBe(1);
+    expect(deleted.ledger).toEqual(afterPurchase.ledger);
   } finally {
     sqlite.close();
   }

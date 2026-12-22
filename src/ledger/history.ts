@@ -65,6 +65,10 @@ export function logCorrections(before: Data, after: Data, day = localDay()) {
   for (const account of after.accounts)
     if (account.archived && accounts.get(account.id)?.archived === 0)
       add('Account deleted · ' + account.name, 0, null, account.id);
+  const categories = new Map(before.categories.map((c) => [c.id, c]));
+  for (const category of after.categories)
+    if (category.archived && categories.get(category.id)?.archived === 0)
+      add('Category deleted · ' + category.name, 0, null, null);
 }
 
 export function historyRows(d: Data) {

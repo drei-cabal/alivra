@@ -16,7 +16,14 @@ Open **Releases** and select a version. Download the signed APK and its checksum
 
 To update, save a private backup under **More → Data → Save backup** and install the newer signed APK over the existing app. Uninstalling can erase your records. Restoring a full backup replaces the current ledger. Check the preview before confirming.
 
-## What's new in 1.3.0
+## What's new in 1.3.1
+
+- **Shopping** asks for confirmation before deleting an unfinished session and its items. Discarding a draft leaves account balances and History intact.
+- **History** keeps Search, Filters & sort, New Entry, and the record count in view while transactions scroll.
+- **Dialogs** follow the Alivra theme for confirmations, warnings, errors, and success notices. Android handles device authentication and file access.
+- **Categories** use Delete. Past transactions and budgets retain their categories, and linked schedules pause. Deleting an account category moves its accounts to Uncategorized.
+
+## Earlier changes in 1.3.0
 
 - **Accounts → Manage Categories.** Create, rename, reorder, hide, or delete custom categories. Hidden categories keep their accounts and balances. Deleting a category moves its accounts to Uncategorized.
 - **Plans → Parcels.** Track orders, search by product or platform, and see delivery reminders in the app. Record direct payments or link an existing PayLater purchase to share its balance and payment history.

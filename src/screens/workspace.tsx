@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  Alert,
   Animated,
   AppState,
   BackHandler,
@@ -19,7 +18,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import * as SplashScreen from 'expo-splash-screen';
 
-import { Data, decode, tabs } from '../ledger/model';
+import { DialogHost, DialogProvider, useNotice } from './dialogs';
+import { Data, decode, defaults, tabs } from '../ledger/model';
 import { hasDue, postDue } from '../ledger/finance';
 import { confirmCredential, isUnlocked } from '../../modules/device-credential';
 import { localDay } from '../ledger/calendar';
@@ -135,8 +135,6 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
   switch (page) {
     case 'Home':
       return <Home />;
-    case 'History':
-      return <History account={account} />;
     case 'Accounts':
       return <AccountLibrary />;
     case 'Categories':
@@ -225,17 +223,23 @@ function PageContent({ page, account, back, motion }: PageProps & { motion: bool
           </Label>
         </View>
       </View>
-      <ScrollView
-        scrollEnabled={!dragging}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: 17, gap: t.gap, paddingBottom: 20 }}
-      >
-        {page === 'Manage Categories' ? (
-          <LibraryEditor setDragging={setDragging} />
-        ) : (
-          <PageBody page={page} account={account} />
-        )}
-      </ScrollView>
+      {page === 'History' ? (
+        <View style={{ flex: 1, paddingHorizontal: 17, paddingBottom: 8, gap: t.gap }}>
+          <History account={account} />
+        </View>
+      ) : (
+        <ScrollView
+          scrollEnabled={!dragging}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingHorizontal: 17, gap: t.gap, paddingBottom: 20 }}
+        >
+          {page === 'Manage Categories' ? (
+            <LibraryEditor setDragging={setDragging} />
+          ) : (
+            <PageBody page={page} account={account} />
+          )}
+        </ScrollView>
+      )}
       {page === 'Home' && (
         <View style={{ paddingHorizontal: 17, paddingVertical: 8 }}>
           <Tap
@@ -306,6 +310,15 @@ function Frame({ page, account, back }: PageProps) {
 }
 
 export default function Workspace() {
+  return (
+    <DialogProvider>
+      <LedgerWorkspace />
+    </DialogProvider>
+  );
+}
+
+function LedgerWorkspace() {
+  const notify = useNotice();
   const motion = useMotionEnabled();
   const db = useSQLiteContext(),
     scheme = useColorScheme();
@@ -385,14 +398,14 @@ export default function Workspace() {
         if (replace) go('Home');
         return true;
       } catch (error) {
-        Alert.alert('Could not save', (error as Error).message);
+        notify('Could not save', (error as Error).message);
         return false;
       } finally {
         writing.current = false;
         setBusy(false);
       }
     },
-    [db, go],
+    [db, go, notify],
   );
   const authenticate = useCallback(async () => {
     if (authenticating.current) return false;
@@ -423,6 +436,11 @@ export default function Workspace() {
     if (locked || !data?.prefs.auto) return;
     if (hasDue(data, today)) void change((x) => postDue(x, today));
   }, [locked, data, today, resume, change]);
+  const preferences = data?.prefs ?? defaults;
+  const t = palette(
+    preferences,
+    preferences.theme === 'Dark' || (preferences.theme === 'System' && scheme === 'dark'),
+  );
   if (!data && !failed) return null;
   if (!data || locked)
     return (
@@ -431,34 +449,38 @@ export default function Workspace() {
         style={{
           flex: 1,
           padding: 30,
-          backgroundColor: '#FFF8FA',
+          backgroundColor: t.page,
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
         {failed ? (
-          <Text accessibilityRole="alert">Unable to read the ledger. Your data was not reset.</Text>
+          <Text accessibilityRole="alert" style={{ color: t.text }}>
+            Unable to read the ledger. Your data was not reset.
+          </Text>
         ) : data && Number(Platform.Version) < 30 ? (
-          <Text accessibilityRole="alert">
+          <Text accessibilityRole="alert" style={{ color: t.text }}>
             This ledger requires Android 11 or newer to confirm your screen lock. Your data is unchanged.
           </Text>
         ) : data ? (
           <Tap
             onPress={async () => {
               if (await authenticate()) lock(false);
-              else Alert.alert('Still locked', 'Confirm your Android PIN, pattern or password to continue.');
+              else
+                notify(
+                  'Still locked',
+                  'Confirm your Android PIN, pattern or password to continue.',
+                  'warning',
+                );
             }}
-            style={{ padding: 20, borderRadius: 20, backgroundColor: '#FCE2E9' }}
+            style={{ padding: 20, borderRadius: 20, backgroundColor: t.tint }}
           >
-            <Text style={{ fontWeight: '700', fontSize: 18, color: '#903A59' }}>Unlock records</Text>
+            <Text style={{ fontWeight: '700', fontSize: 18, color: t.accent }}>Unlock records</Text>
           </Tap>
         ) : null}
+        <DialogHost t={t} motion={motion} />
       </View>
     );
-  const t = palette(
-    data.prefs,
-    data.prefs.theme === 'Dark' || (data.prefs.theme === 'System' && scheme === 'dark'),
-  );
   const app: App = {
     d: data,
     t,
@@ -479,6 +501,7 @@ export default function Workspace() {
     <Context.Provider value={app}>
       <Frame page={page} account={account} back={back} />
       {editor && <Sheet key={editor.table + editor.id} editor={editor} />}
+      <DialogHost t={t} motion={motion} />
     </Context.Provider>
   );
 }

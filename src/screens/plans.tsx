@@ -1,4 +1,5 @@
 import { activeGoals } from '../ledger/savings';
+import { useConfirm } from './dialogs';
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Data, Rule } from '../ledger/model';
@@ -14,7 +15,6 @@ import {
   Money,
   s,
   useApp,
-  confirm,
   Page,
   Glyph,
 } from './ui';
@@ -306,6 +306,7 @@ export function Schedule({ r, day }: { r: Rule; day: string }) {
   );
 }
 export function Recurring() {
+  const confirm = useConfirm();
   const { d, change, edit } = useApp();
   return (
     <>

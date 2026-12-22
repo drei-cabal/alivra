@@ -102,6 +102,7 @@ export function validateChange(before: Data, after: Data) {
   validate(after);
   const previous = new Map(before.ledger.map((e) => [e.id, e]));
   const active = new Set(after.accounts.filter((a) => !a.archived).map((a) => a.id));
+  const activeCategories = new Set(after.categories.filter((c) => !c.archived).map((c) => c.id));
   for (const row of after.ledger) {
     const old = previous.get(row.id);
     if (row.kind === 'borrow' || row.kind === 'lend') {
@@ -114,6 +115,22 @@ export function validateChange(before: Data, after: Data) {
     }
     if (row.kind === 'repay' && row.account_id && row.account_id !== old?.account_id)
       requireThat(active.has(row.account_id), 'Select an active payment account.');
+    requireThat(
+      row.account_id === null || row.account_id === old?.account_id || active.has(row.account_id),
+      'Select an active account.',
+    );
+    requireThat(
+      row.destination_id === null ||
+        row.destination_id === old?.destination_id ||
+        active.has(row.destination_id),
+      'Select an active destination account.',
+    );
+    requireThat(
+      row.category_id === null ||
+        row.category_id === old?.category_id ||
+        activeCategories.has(row.category_id),
+      'Select an active category.',
+    );
   }
   checkBalances(before, after);
 }
@@ -176,4 +193,17 @@ export function deleteAccount(data: Data, id: number, day = localDay()) {
   moveAccount(data, id, 0);
   data.prefs.excluded = data.prefs.excluded.filter((value) => value !== id);
   for (const rule of data.rules) if (rule.account_id === id) rule.paused = 1;
+}
+
+export function deleteCategory(data: Data, id: number) {
+  requireThat(data.categories.some((c) => c.id === id && !c.archived), 'Category is no longer active.');
+  const deleted = new Set<number>();
+  for (const category of data.categories) {
+    if (category.id !== id && category.parent_id !== id) continue;
+    // Keep IDs and hierarchy for historical labels and category budgets.
+    category.archived = 1;
+    deleted.add(category.id);
+  }
+  for (const rule of data.rules)
+    if (rule.category_id !== null && deleted.has(rule.category_id)) rule.paused = 1;
 }

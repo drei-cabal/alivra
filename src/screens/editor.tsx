@@ -1,4 +1,5 @@
 import { initial, apply, removeRecord } from '../ledger/actions';
+import { useConfirm } from './dialogs';
 import React, { useState } from 'react';
 import { Modal, ScrollView, View, KeyboardAvoidingView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,7 +17,6 @@ import {
   s,
   Tap,
   SymbolIcon,
-  confirm,
   useApp,
 } from './ui';
 
@@ -31,6 +31,7 @@ const titles = {
   rules: 'recurring entry',
 };
 export function Sheet({ editor: e }: { editor: Editor }) {
+  const confirm = useConfirm();
   const { d, t, today, change, edit, busy } = useApp();
   const insets = useSafeAreaInsets();
   const [f, set] = useState(() => initial(d, e, today));

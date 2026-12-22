@@ -2,14 +2,14 @@
   "expo": {
     "name": "Alivra",
     "slug": "alivra",
-    "version": "1.3.0",
+    "version": "1.3.1",
     "icon": "./assets/icon.png",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "app.alivra.budget",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "backgroundColor": "#FCE4ED",
         "foregroundImage": "./assets/foreground.png"

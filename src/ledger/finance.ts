@@ -247,13 +247,14 @@ function addOccurrence(d: Data, r: Rule, day: string, id: number, occurrence_id:
   d.ledger.push(entry({ id, day, account_id, category_id, kind, centavos, note, tags, occurrence_id }));
 }
 export function post(d: Data, r: Rule, day: string) {
-  requireThat(!r.paused && day && day === nextDue(d, r), 'Schedule has changed.');
+  const current = d.rules.find((rule) => rule.id === r.id);
+  requireThat(current && !current.paused && day && day === nextDue(d, current), 'Schedule has changed.');
   requireThat(
-    d.accounts.some((a) => a.id === r.account_id && !a.archived) &&
-      (!r.category_id || d.categories.some((c) => c.id === r.category_id && !c.archived)),
-    'Update archived items first.',
+    d.accounts.some((a) => a.id === current.account_id && !a.archived) &&
+      (!current.category_id || d.categories.some((c) => c.id === current.category_id && !c.archived)),
+    'Choose an active account and category first.',
   );
-  addOccurrence(d, r, day, nextId(d.ledger), nextId(d.occurrences));
+  addOccurrence(d, current, day, nextId(d.ledger), nextId(d.occurrences));
 }
 function activeRule(d: Data, r: Rule) {
   return (

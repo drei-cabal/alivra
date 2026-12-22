@@ -79,7 +79,7 @@ export function fromCsv(d: Data, text: string) {
   );
   function lookup(rows: { name: string; id: number; archived: number }[], name: string) {
     const found = rows.filter((a) => a.name === name && !a.archived);
-    requireThat(found.length === 1, 'Missing, archived or ambiguous name: ' + name);
+    requireThat(found.length === 1, 'Missing, deleted or ambiguous name: ' + name);
     return found[0]!.id;
   }
   const out = decode(d);

@@ -108,6 +108,12 @@ function openCart(d: Data, id: number) {
   return cart;
 }
 
+export function deleteCart(d: Data, id: number) {
+  openCart(d, id);
+  d.items = d.items.filter((item) => item.cart_id !== id);
+  d.carts = d.carts.filter((cart) => cart.id !== id);
+}
+
 function addLine(sum: number, item: Pick<Item, 'quantity' | 'centavos'>) {
   requireThat(Number.isSafeInteger(item.quantity) && item.quantity > 0, 'Enter a whole quantity above zero.');
   requireThat(Number.isSafeInteger(item.centavos) && item.centavos > 0, 'Enter a positive unit price.');

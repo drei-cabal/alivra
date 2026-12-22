@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { Alert, Pressable, Text, TextInput, View, StyleSheet, TextStyle, ViewStyle } from 'react-native';
+import { Pressable, Text, TextInput, View, StyleSheet, TextStyle, ViewStyle } from 'react-native';
 import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import type { Editor } from '../ledger/actions';
 import { Data, Prefs, tabs } from '../ledger/model';
@@ -401,10 +401,4 @@ export function Choices({
 }
 export function options(list: readonly string[]): Option[] {
   return list.map((x) => [x, x.charAt(0).toUpperCase() + x.slice(1)]);
-}
-export function confirm(title: string, message: string, ok: () => void, button = 'Delete') {
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: button, style: 'destructive', onPress: ok },
-  ]);
 }

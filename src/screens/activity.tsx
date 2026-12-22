@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { View } from 'react-native';
-import { DividedList } from './planRows';
-import { availableFunds, combinedReserves } from '../ledger/balances';
+import React, { useEffect, useRef, useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Modal, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { availableFunds, combinedReserves, deleteCategory } from '../ledger/balances';
+import { useConfirm } from './dialogs';
 import { historyRows } from '../ledger/history';
 import { reservations } from '../ledger/savings';
 import { Entry } from '../ledger/model';
@@ -62,16 +63,24 @@ export function Activity({ row: e }: { row: Entry }) {
 }
 
 export function History({ account }: { account?: number }) {
-  const { d, t, edit } = useApp();
+  const { d, t, edit, motion } = useApp();
+  const inset = useSafeAreaInsets();
   const [q, search] = useState(''),
     [kind, setKind] = useState(''),
     [sort, setSort] = useState('Newest');
   const [filter, setFilter] = useState(String(account ?? '')),
-    [show, toggle] = useState(!!account);
+    [show, toggle] = useState(false);
   const [start, from] = useState(''),
     [end, to] = useState(''),
     [category, setCategory] = useState('');
-  const [limit, more] = useState(40);
+  const list = useRef<FlatList<ReturnType<typeof historyRows>[number]>>(null);
+  useEffect(() => {
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [q, kind, sort, filter, start, end, category]);
+  const badDates = Boolean(
+    (start && !validDay(start)) || (end && !validDay(end)) || (start && end && end < start),
+  );
+  const activeAccount = d.accounts.find((a) => a.id === +filter);
   const receipts = new Map(d.carts.filter((c) => c.ledger_id).map((c) => [c.ledger_id, c.id]));
   const rows = historyRows(d)
     .filter((e) => {
@@ -90,7 +99,10 @@ export function History({ account }: { account?: number }) {
         e.note,
         e.tags,
         e.kind === 'expense' && receipts.has(e.id)
-          ? d.items.filter((i) => i.cart_id === receipts.get(e.id)).map((i) => i.name).join(' ')
+          ? d.items
+              .filter((i) => i.cart_id === receipts.get(e.id))
+              .map((i) => i.name)
+              .join(' ')
           : '',
         d.categories.find((c) => c.id === e.category_id)?.name,
         d.accounts.find((a) => a.id === e.account_id)?.name,
@@ -110,99 +122,138 @@ export function History({ account }: { account?: number }) {
   return (
     <>
       <Field title="Search" value={q} set={search} placeholder="Note, category, tag or account" />
-      <View style={s.between}>
-        <Action title={show ? 'Hide filters' : 'Filters & sort'} icon="tune" onPress={() => toggle(!show)} />
+      <View style={[s.between, { flexWrap: 'wrap' }]}>
+        <Action title="Filters & sort" icon="tune" onPress={() => toggle(true)} />
         <Action title="New entry" primary icon="plus" onPress={() => edit({ table: 'ledger', account })} />
       </View>
       {show && (
-        <Card>
-          <Choices title="Account" value={filter} set={setFilter} options={accountOptions(d.accounts)} />
-          <Choices
-            title="Type"
-            value={kind}
-            set={setKind}
-            options={[
-              ['', 'All'],
-              ...options([
-                'income',
-                'expense',
-                'adjustment',
-                'transfer',
-                'opening',
-                'borrow',
-                'lend',
-                'repay',
-                'collect',
-                'purchase',
-                'correction',
-                'savings',
-              ]),
-            ]}
-          />
-          <Choices
-            title="Category"
-            value={category}
-            set={setCategory}
-            options={accountOptions(d.categories)}
-          />
-          <Choices
-            title="Order"
-            value={sort}
-            set={setSort}
-            options={options(['Newest', 'Oldest', 'Largest'])}
-          />
-          <Field title="From" value={start} set={from} placeholder="YYYY-MM-DD" />
-          <Field title="Through" value={end} set={to} placeholder="YYYY-MM-DD" />
-        </Card>
+        <Modal
+          visible
+          animationType={motion ? 'slide' : 'none'}
+          onRequestClose={() => toggle(false)}
+          statusBarTranslucent
+        >
+          <KeyboardAvoidingView
+            behavior="height"
+            style={{
+              flex: 1,
+              backgroundColor: t.page,
+              paddingTop: inset.top,
+              paddingLeft: inset.left,
+              paddingRight: inset.right,
+            }}
+          >
+            <View style={{ paddingHorizontal: 17 }}>
+              <Heading title="Filters & sort" action="Done" onPress={() => toggle(false)} />
+            </View>
+            <ScrollView
+              testID="history-filter-options"
+              style={{ flex: 1 }}
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingHorizontal: 17, paddingBottom: inset.bottom + 20, gap: t.gap }}
+            >
+              <Choices title="Account" value={filter} set={setFilter} options={accountOptions(d.accounts)} />
+              <Choices
+                title="Type"
+                value={kind}
+                set={setKind}
+                options={[
+                  ['', 'All'],
+                  ...options([
+                    'income',
+                    'expense',
+                    'adjustment',
+                    'transfer',
+                    'opening',
+                    'borrow',
+                    'lend',
+                    'repay',
+                    'collect',
+                    'purchase',
+                    'correction',
+                    'savings',
+                  ]),
+                ]}
+              />
+              <Choices
+                title="Category"
+                value={category}
+                set={setCategory}
+                options={accountOptions(d.categories)}
+              />
+              <Choices
+                title="Order"
+                value={sort}
+                set={setSort}
+                options={options(['Newest', 'Oldest', 'Largest'])}
+              />
+              <Field title="From" value={start} set={from} placeholder="YYYY-MM-DD" />
+              <Field title="Through" value={end} set={to} placeholder="YYYY-MM-DD" />
+              {badDates && <Label color={t.bad}>Check the filter dates.</Label>}
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </Modal>
       )}
-      {(start && !validDay(start)) || (end && !validDay(end)) || (start && end && end < start) ? (
+      {badDates ? (
         <Label color={t.bad}>Check the filter dates.</Label>
       ) : (
-        <DividedList>
+        <Card style={{ flex: 1, paddingVertical: t.gap / 2, gap: t.gap / 2 }}>
           <Label muted>
             {rows.length} {rows.length === 1 ? 'record' : 'records'}
+            {activeAccount ? ' · ' + activeAccount.name : ''}
           </Label>
-          {rows.slice(0, limit).map((e) =>
-            e.kind === 'correction' ? (
-              <Line key={'c' + e.id} icon="history" title={e.label} sub={e.day + ' · Activity only'}>
-                {e.centavos !== 0 && (
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Money value={e.centavos} />
-                    {e.updated !== null && e.updated !== e.centavos && (
-                      <>
-                        <Label muted>Changed to</Label>
-                        <Money value={e.updated} />
-                      </>
+          <FlatList
+            ref={list}
+            testID="history-records"
+            style={{ flex: 1 }}
+            data={rows}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            keyExtractor={(e) => e.kind + '/' + e.id}
+            ItemSeparatorComponent={() => <View style={{ height: 1, backgroundColor: t.line }} />}
+            renderItem={({ item: e }) => (
+              <View style={{ paddingVertical: t.gap / 2 }}>
+                {e.kind === 'correction' ? (
+                  <Line icon="history" title={e.label} sub={e.day + ' · Activity only'}>
+                    {e.centavos !== 0 && (
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Money value={e.centavos} />
+                        {e.updated !== null && e.updated !== e.centavos && (
+                          <>
+                            <Label muted>Changed to</Label>
+                            <Money value={e.updated} />
+                          </>
+                        )}
+                      </View>
                     )}
-                  </View>
+                  </Line>
+                ) : e.kind === 'savings' ? (
+                  <Line
+                    icon="piggy-bank"
+                    title={e.label}
+                    sub={[
+                      e.day,
+                      d.accounts.find((a) => a.id === e.account_id)?.name,
+                      e.account_id ? 'Reserve only' : 'Target · Activity only',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    onPress={
+                      e.id < 0 && 'locked' in e && !e.locked
+                        ? () => edit({ table: 'allocations', id: -e.id })
+                        : undefined
+                    }
+                  >
+                    <Money value={e.centavos} />
+                  </Line>
+                ) : (
+                  <Activity row={e} />
                 )}
-              </Line>
-            ) : e.kind === 'savings' ? (
-              <Line
-                key={'s' + e.id}
-                icon="piggy-bank"
-                title={e.label}
-                sub={[
-                  e.day,
-                  d.accounts.find((a) => a.id === e.account_id)?.name,
-                  e.account_id ? 'Reserve only' : 'Target · Activity only',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                onPress={
-                  e.id < 0 && 'locked' in e && !e.locked
-                    ? () => edit({ table: 'allocations', id: -e.id })
-                    : undefined
-                }
-              >
-                <Money value={e.centavos} />
-              </Line>
-            ) : (
-              <Activity key={e.id} row={e} />
-            ),
-          )}
-          {limit < rows.length && <Action title="Show more" onPress={() => more(limit + 40)} />}
-        </DividedList>
+              </View>
+            )}
+          />
+        </Card>
       )}
     </>
   );
@@ -213,34 +264,36 @@ function accountOptions(items: { id: number; name: string }[]): Option[] {
 
 export function Categories() {
   const { d, edit, change } = useApp();
+  const confirm = useConfirm();
   const table = 'categories';
-  const [archived, setArchived] = useState(false);
-  const sorted = d.categories.slice().sort((a, b) => a.position - b.position);
-  const rows = sorted.filter((x) => !!x.archived === archived);
+  const rows = d.categories.filter((c) => !c.archived).sort((a, b) => a.position - b.position);
   function reorder(id: number, step: number) {
-    const i = sorted.findIndex((c) => c.id === id),
-      item = sorted[i];
-    if (!item || !sorted[i + step]) return;
-    const list = sorted.slice();
-    list.splice(i, 1);
-    list.splice(i + step, 0, item);
     change((x) => {
-      for (const c of x.categories) c.position = list.findIndex((y) => y.id === c.id) + 1;
+      const active = x.categories.filter((c) => !c.archived).sort((a, b) => a.position - b.position);
+      const index = active.findIndex((c) => c.id === id);
+      const current = active[index];
+      const neighbor = active[index + step];
+      if (!current || !neighbor) return;
+      active.splice(index, 1);
+      active.splice(index + step, 0, current);
+      active.forEach((category, i) => {
+        category.position = i + 1;
+      });
     });
   }
   return (
     <>
-      <View style={s.between}>
-        <Action title={archived ? 'Active' : 'Archived'} onPress={() => setArchived(!archived)} />
+      <View style={s.row}>
         <Action primary icon="plus" title="Category" onPress={() => edit({ table })} />
       </View>
       {!rows.length && (
         <Card>
-          <Label muted>{archived ? 'No archived items.' : 'Add a category for your reports.'}</Label>
+          <Label muted>Add a category for your reports.</Label>
         </Card>
       )}
       {rows.map((a) => {
         const parent = d.categories.find((c) => c.id === a.parent_id);
+        const hasChildren = rows.some((c) => c.parent_id === a.id);
         return (
           <Card key={a.id}>
             <Line
@@ -264,30 +317,22 @@ export function Categories() {
                 </Tap>
               ))}
               <Action
-                title={a.archived ? 'Restore' : 'Archive'}
+                danger
+                title="Delete"
                 onPress={() =>
-                  change((x) => {
-                    const row = x[table].find((r) => r.id === a.id)!;
-                    row.archived = a.archived ? 0 : 1;
-                    if (row.archived) {
-                      const ids = [a.id];
-                      for (const c of x.categories)
-                        if (c.parent_id === a.id) {
-                          c.archived = 1;
-                          ids.push(c.id);
-                        }
-                      for (const r of x.rules) if (ids.includes(r.category_id ?? 0)) r.paused = 1;
-                    }
-                  })
+                  confirm(
+                    hasChildren ? 'Delete ' + a.name + ' and its subcategories?' : 'Delete ' + a.name + '?',
+                    'Past transactions and budgets keep their categories. Linked schedules will pause.',
+                    async () => {
+                      await change((x) => deleteCategory(x, a.id));
+                    },
+                  )
                 }
               />
             </View>
           </Card>
         );
       })}
-      <Label muted size={13}>
-        Archiving keeps historical balances and pauses linked schedules. Tap a name to edit.
-      </Label>
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { isSecure } from '../../modules/device-credential';
 import React from 'react';
-import { Alert, Platform, View } from 'react-native';
+import { useConfirm, useNotice } from './dialogs';
+import { Platform, View } from 'react-native';
 import { Directory, File } from 'expo-file-system';
 import { balanceWarnings } from '../ledger/balances';
 import { empty, Prefs } from '../ledger/model';
@@ -10,7 +11,6 @@ import {
   Action,
   Card,
   Choices,
-  confirm,
   Glyph,
   Heading,
   Label,
@@ -103,6 +103,8 @@ function Order({ group }: { group: 'widgets' | 'tabs' }) {
 }
 
 export function Preferences() {
+  const confirm = useConfirm();
+  const notify = useNotice();
   const { d, prefs } = useApp();
   const p = d.prefs;
   return (
@@ -131,7 +133,7 @@ export function Preferences() {
             on={p.lock}
             flip={() => {
               if (p.lock || isSecure()) prefs({ lock: !p.lock });
-              else Alert.alert('Screen lock required', 'Set an Android PIN, pattern or password first.');
+              else notify('Screen lock required', 'Set an Android PIN, pattern or password first.', 'warning');
             }}
           />
         ) : (
@@ -149,6 +151,7 @@ export function Preferences() {
                   'This will record all missed payments for active schedules.',
                   () => prefs({ auto: true }),
                   'Enable',
+                  'warning',
                 )
           }
         />
@@ -160,6 +163,8 @@ export function Preferences() {
 }
 
 export function Files() {
+  const confirm = useConfirm();
+  const notify = useNotice();
   const { d, change, busy, go, t } = useApp();
   const warnings = React.useMemo(() => balanceWarnings(d), [d]);
   async function transfer(mode: 'backup' | 'restore' | 'export' | 'import') {
@@ -175,7 +180,7 @@ export function Files() {
         await file.write(body);
         if ((await file.text()) !== body)
           throw Error('Read-back verification failed. Keep your previous backup.');
-        Alert.alert('Saved and verified', file.name);
+        notify('Saved and verified', file.name, 'success');
         return;
       }
       const picked = await File.pickFileAsync({});
@@ -186,9 +191,10 @@ export function Files() {
       const count = data.ledger.length - (replace ? 0 : d.ledger.length);
       const commit = async () => {
         if (replace && data.prefs.lock && !isSecure()) {
-          Alert.alert(
+          notify(
             'Restore canceled',
             'This backup requires an Android 11 or newer PIN, pattern or password.',
+            'warning',
           );
           return;
         }
@@ -201,9 +207,10 @@ export function Files() {
                 current.debts = imported.debts;
               }))
         )
-          Alert.alert(
+          notify(
             'Saved',
             count + (count === 1 ? ' record ' : ' records ') + (replace ? 'restored.' : 'added.'),
+            'success',
           );
       };
       confirm(
@@ -213,9 +220,10 @@ export function Files() {
           : `${count} validated ${count === 1 ? 'row' : 'rows'}. Importing a file twice can duplicate entries.`,
         commit,
         replace ? 'Restore' : 'Import',
+        replace ? 'danger' : 'warning',
       );
     } catch (e) {
-      Alert.alert(
+      notify(
         'File operation stopped',
         e instanceof SyntaxError ? 'Invalid JSON file.' : (e as Error).message,
       );

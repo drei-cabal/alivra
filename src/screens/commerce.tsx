@@ -5,6 +5,7 @@ import {
   Parcel,
   cartTotal,
   checkout,
+  deleteCart,
   deliveryReminder,
   parcelPayments,
   parcelRemaining,
@@ -19,6 +20,7 @@ import { Data, requireThat } from '../ledger/model';
 import { decimal, parseAmount } from '../ledger/money';
 import { validDay } from '../ledger/calendar';
 import { Activity } from './activity';
+import { useConfirm } from './dialogs';
 import { DividedList } from './planRows';
 import { Action, Card, Choices, Field, Heading, Label, Line, Money, s, useApp } from './ui';
 
@@ -432,7 +434,8 @@ function ItemForm({ cart, item, close }: FormProps & { cart: number; item?: Item
 }
 
 export function Cart({ id }: { id: number }) {
-  const { d, change, busy } = useApp();
+  const { d, change, busy, go } = useApp();
+  const confirm = useConfirm();
   const [form, setForm] = useState<'checkout' | 'add' | Item | null>(null);
   const cart = d.carts.find((c) => c.id === id);
   if (!cart) return null;
@@ -480,6 +483,23 @@ export function Cart({ id }: { id: number }) {
         </DividedList>
       )}
       {!paid && <Label muted>Tap an item to edit or remove it. No money moves until checkout.</Label>}
+      {!paid && (
+        <Action
+          title="Delete session"
+          icon="trash-can-outline"
+          danger
+          disabled={busy}
+          onPress={() =>
+            confirm(
+              'Delete shopping session?',
+              'This removes the session and all its items.',
+              async () => {
+                if (await change((draft) => deleteCart(draft, id))) go('Shopping');
+              },
+            )
+          }
+        />
+      )}
       {form === 'checkout' ? (
         <PaymentForm cart={id} total={total} close={close} />
       ) : (
