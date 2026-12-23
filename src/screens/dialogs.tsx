@@ -86,7 +86,7 @@ export function DialogHost({ t, motion }: { t: ReturnType<typeof palette>; motio
       ? t.good
       : notice.tone === 'danger' || notice.tone === 'error'
         ? t.bad
-        : t.accent;
+        : t.warning;
   function button(label: string, accept: boolean) {
     return (
       <Pressable
@@ -137,9 +137,9 @@ export function DialogHost({ t, motion }: { t: ReturnType<typeof palette>; motio
             maxWidth: 420,
             maxHeight: '100%',
             backgroundColor: t.card,
-            padding: 18,
-            gap: 14,
-            borderRadius: 22,
+            padding: 16,
+            gap: 12,
+            borderRadius: 16,
             borderWidth: 1,
             borderColor: t.line,
           }}

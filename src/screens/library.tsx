@@ -1,9 +1,18 @@
 import { useConfirm } from './dialogs';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, ScrollView, View, useAnimatedValue } from 'react-native';
+import {
+  Animated,
+  Easing,
+  LayoutAnimation,
+  FlatList,
+  PanResponder,
+  ScrollView,
+  View,
+  useAnimatedValue,
+} from 'react-native';
 import { position, availableFunds, balanceWarnings, deleteAccount } from '../ledger/balances';
 import { total } from '../ledger/finance';
-import { nextId } from '../ledger/model';
+import { nextId, type Prefs } from '../ledger/model';
 import { Action, Card, Field, Label, Line, Money, SymbolIcon, Tap, s, useApp } from './ui';
 
 export function LibraryEditor({ setDragging }: { setDragging: (active: boolean) => void }) {
@@ -176,6 +185,7 @@ export function LibraryEditor({ setDragging }: { setDragging: (active: boolean) 
                           async () => {
                             if (
                               await change((x) => {
+                                if (x.prefs.libraryMasks) delete x.prefs.libraryMasks[group.id];
                                 x.prefs.libraries = x.prefs.libraries.filter((g) => g.id !== group.id);
                               })
                             )
@@ -198,17 +208,30 @@ export function LibraryEditor({ setDragging }: { setDragging: (active: boolean) 
   );
 }
 
+const ALL = -1;
+function masked(prefs: Prefs, category: number) {
+  return prefs.libraryMasks?.[category] ?? prefs.accountsHidden ?? prefs.hidden;
+}
+
+// Search, cross-category summaries and contextual previews must respect both scopes.
+export function accountMasked(prefs: Prefs, accountId: number) {
+  const group = prefs.libraries.find((g) => g.members.includes(accountId));
+  return masked(prefs, ALL) || masked(prefs, group?.id ?? 0);
+}
+
 export function AccountLibrary() {
   const confirm = useConfirm();
-  const { d, today, change, edit, go, t, prefs, motion } = useApp();
-  const [selected, select] = useState(-1);
+  const { d, today, change, edit, go, t, motion, busy } = useApp();
+  const [selected, select] = useState(ALL);
   const [query, search] = useState<string>();
+  const [menu, setMenu] = useState<number>();
+  const [masking, setMasking] = useState<number>();
   const strip = useRef<import('react-native').ScrollViewInstance>(null);
   const positions = useRef(new Map<number, number>());
   const offset = useAnimatedValue(0);
   const groups = d.prefs.libraries;
   const tabs = [
-    { id: -1, name: 'All Accounts' },
+    { id: ALL, name: 'All Accounts' },
     ...groups.filter((g) => !g.hidden),
     { id: 0, name: 'Uncategorized' },
   ];
@@ -216,175 +239,277 @@ export function AccountLibrary() {
     0,
     tabs.findIndex((tab) => tab.id === selected),
   );
-  const current = tabs[index]!;
-  const hidden = d.prefs.accountsHidden ?? d.prefs.hidden;
-  const { cash: amounts, reserved: reserves } = position(d, today);
-  const warnings = React.useMemo(() => balanceWarnings(d), [d]);
-  const membership = new Map<number, number>();
-  for (const group of groups) for (const id of group.members) membership.set(id, group.id);
+  const searching = query !== undefined;
+  const current = tabs[searching ? 0 : index]!;
+  useEffect(() => {
+    if (!index && selected !== ALL) {
+      // A hidden or deleted tab must not reappear selected if its ID is reused.
+      select(ALL);
+      setMenu(undefined);
+    }
+  }, [index, selected]);
+  const isHidden = (id: number) => masking === id || masked(d.prefs, id);
+  const hidden = isHidden(current.id);
+  const { cash, reserved } = React.useMemo(() => position(d, today), [d, today]);
+  const warnings = React.useMemo(() => balanceWarnings(d), [d, today]);
+  const membership = React.useMemo(() => {
+    const map = new Map<number, Prefs['libraries'][number]>();
+    for (const group of groups) for (const id of group.members) map.set(id, group);
+    return map;
+  }, [groups]);
+  const term = query?.trim().toLowerCase();
   const rows = d.accounts.filter(
     (a) =>
       !a.archived &&
-      (query !== undefined
-        ? a.name.toLowerCase().includes(query.trim().toLowerCase())
-        : current.id === -1 || (membership.get(a.id) ?? 0) === current.id),
+      (current.id === ALL || (membership.get(a.id)?.id ?? 0) === current.id) &&
+      (!term || a.name.toLowerCase().includes(term)),
   );
+  const rowHidden = (id: number) => hidden || isHidden(membership.get(id)?.id ?? 0);
+  const partial = !hidden && rows.some((a) => rowHidden(a.id));
+  const hideTotal = hidden || partial;
+  const eyeAction = hidden ? 'Show' : 'Hide';
+  const explainScope = searching || partial;
+  const eyeLabel = explainScope
+    ? eyeAction + ' balances in All Accounts and search. Category settings stay unchanged.'
+    : eyeAction + ' account balances';
+
+  async function toggleMask() {
+    if (!hidden) setMasking(current.id);
+    await change((draft) => {
+      draft.prefs.libraryMasks ??= {};
+      draft.prefs.libraryMasks[current.id] = !hidden;
+    });
+    setMasking(undefined);
+  }
+  function slide(start?: number) {
+    offset.stopAnimation();
+    if (!motion) return offset.setValue(0);
+    if (start !== undefined) offset.setValue(start);
+    Animated.timing(offset, {
+      toValue: 0,
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }
   function move(target: number) {
     const next = tabs[target];
-    if (!next) return;
+    if (!next) return slide();
     search(undefined);
+    setMenu(undefined);
     select(next.id);
-    if (motion && index !== target) {
-      offset.setValue(target > index ? 42 : -42);
-      Animated.timing(offset, {
-        toValue: 0,
-        duration: 190,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
-    }
+    if (index !== target) slide(target > index ? 56 : -56);
   }
   useEffect(() => {
     strip.current?.scrollTo({
       x: Math.max(0, (positions.current.get(current.id) ?? 0) - 48),
       animated: motion,
     });
-  }, [current.id, index, motion]);
+  }, [current.id, index, motion, searching]);
   const pan = PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) =>
-      query === undefined && Math.abs(g.dx) > 12 && Math.abs(g.dx) > 2 * Math.abs(g.dy),
+      !searching && Math.abs(g.dx) > 12 && Math.abs(g.dx) > 2 * Math.abs(g.dy),
+    onPanResponderMove: (_, g) => {
+      if (motion) offset.setValue(Math.max(-72, Math.min(72, g.dx * 0.6)));
+    },
+    onPanResponderTerminate: () => slide(),
     onPanResponderRelease: (_, g) => {
       if (Math.abs(g.dx) > 38) move(index + (g.dx < 0 ? 1 : -1));
+      else slide();
     },
   });
-  return (
-    <>
-      <ScrollView
-        ref={strip}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 6 }}
-      >
-        {tabs.map((tab, i) => {
-          const active = query === undefined && index === i;
-          return (
-            <View key={tab.id} onLayout={(e) => positions.current.set(tab.id, e.nativeEvent.layout.x)}>
-              <Tap
-                selected={active}
-                style={{ paddingHorizontal: 13, borderRadius: 16, backgroundColor: active ? t.tint : t.card }}
-                onPress={() => move(i)}
-              >
-                <Label bold={active} color={active ? t.accent : t.muted}>
-                  {tab.name}
-                </Label>
-              </Tap>
-            </View>
-          );
-        })}
-      </ScrollView>
-      <View style={s.between}>
-        <Action
-          title="Account"
-          primary
-          icon="plus"
-          onPress={() => edit({ table: 'accounts', link: current.id > 0 ? current.id : undefined })}
-        />
+  const iconButton = { width: 48, alignItems: 'center' } as const;
+  const summary = (
+    <Card tinted style={{ gap: 4 }}>
+      <View style={s.row}>
+        <View style={s.grow}>
+          <Label size={13}>
+            {searching ? 'Search results' : current.name} · {rows.length}
+          </Label>
+          <Label bold>Actual balance</Label>
+        </View>
         <Tap
-          label="Manage account categories"
-          style={{ width: 46, alignItems: 'center' }}
-          onPress={() => go('Manage Categories')}
+          label={eyeLabel}
+          style={explainScope ? { alignItems: 'center' } : iconButton}
+          disabled={busy}
+          onPress={toggleMask}
         >
-          <SymbolIcon name="folder-edit-outline" />
-        </Tap>
-        <Tap
-          label={query === undefined ? 'Search accounts' : 'Close search'}
-          style={{ width: 46, alignItems: 'center' }}
-          onPress={() => search(query === undefined ? '' : undefined)}
-        >
-          <SymbolIcon name={query === undefined ? 'magnify' : 'close'} />
-        </Tap>
-        <Tap
-          label={hidden ? 'Show account balances' : 'Hide account balances'}
-          style={{ width: 46, alignItems: 'center' }}
-          onPress={() => prefs({ accountsHidden: !hidden })}
-        >
-          <SymbolIcon name={hidden ? 'eye-off-outline' : 'eye-outline'} />
+          <SymbolIcon name={hidden ? 'eye-off-outline' : partial ? 'eye-minus-outline' : 'eye-outline'} />
+          {explainScope && (
+            <Label size={13} color={t.accent}>
+              {partial ? 'Hide all' : eyeAction}
+            </Label>
+          )}
         </Tap>
       </View>
-      {query !== undefined && (
+      <Money
+        hidden={hideTotal}
+        size={26}
+        value={hideTotal ? null : total(rows.map((a) => cash.get(a.id) ?? 0))}
+      />
+      {partial && <Label size={13}>Total hidden. Show balances in each masked category to reveal it.</Label>}
+      {searching && <Label size={13}>Search shares the All Accounts visibility setting.</Label>}
+    </Card>
+  );
+  return (
+    <View style={{ flex: 1, paddingHorizontal: 16, gap: t.gap }}>
+      <View style={[s.row, { paddingTop: t.gap, gap: 4 }]}>
+        <Label header size={26} bold style={s.grow}>
+          Accounts
+        </Label>
+        <Tap
+          label={searching ? 'Close search' : 'Search accounts'}
+          style={iconButton}
+          onPress={() => {
+            setMenu(undefined);
+            search(searching ? undefined : '');
+          }}
+        >
+          <SymbolIcon name={searching ? 'close' : 'magnify'} />
+        </Tap>
+        <Tap label="Manage account categories" style={iconButton} onPress={() => go('Manage Categories')}>
+          <SymbolIcon name="folder-edit-outline" />
+        </Tap>
+      </View>
+      {searching ? (
         <Field title="Search all accounts" value={query} set={search} placeholder="Account name" />
-      )}
-      <Animated.View
-        style={{ gap: t.gap, minHeight: 290, transform: [{ translateX: offset }] }}
-        {...pan.panHandlers}
-      >
-        <Card tinted>
-          <Label muted>
-            {query === undefined ? current.name : 'Search results'} · {rows.length}
-          </Label>
-          <Money hidden={hidden} size={26} value={total(rows.map((a) => amounts.get(a.id) ?? 0))} />
-        </Card>
-        {!rows.length && <Label muted>No accounts here.</Label>}
-        {rows.map((a) => {
-          const amount = amounts.get(a.id) ?? 0;
-          const reserved = reserves.get(a.id) ?? 0;
-          return (
-            <Card key={a.id}>
-              <Line
-                title={a.name}
-                icon={a.icon}
-                color={a.color}
-                sub={[
-                  a.type,
-                  groups.find((g) => g.id === membership.get(a.id))?.name ?? 'Uncategorized',
-                  d.prefs.excluded.includes(a.id) ? 'Excluded from dashboard' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                onPress={() => edit({ table: 'accounts', id: a.id })}
-              >
-                <Money value={amount} hidden={hidden} size={18} />
-              </Line>
-              {amount >= 0 && warnings.has(a.id) && <Label color={t.bad}>{warnings.get(a.id)}</Label>}
-              {amount < 0 && (
-                <Label color={t.bad}>
-                  Negative balance. Review history and correct the entries or add an adjustment.
-                </Label>
-              )}
-              {!!reserved && (
-                <>
-                  <Line title="Available">
-                    <Money
-                      value={availableFunds(amount, reserved)}
-                      hidden={hidden}
-                      color={amount < reserved ? t.bad : t.text}
-                    />
-                  </Line>
-                  <Line title="Reserved for goals">
-                    <Money value={reserved} hidden={hidden} />
-                  </Line>
-                </>
-              )}
-              <View style={s.wrap}>
-                <Action title="History" onPress={() => go('History', a.id)} />
-                <Action
-                  danger
-                  title="Delete"
-                  onPress={() =>
-                    confirm(
-                      'Are you sure you want to delete this account?',
-                      a.name +
-                        ' will leave active totals. History stays available and linked schedules pause.' +
-                        (reserved ? ' Reserved goal funds in this account will be released.' : ''),
-                      () => change((x) => deleteAccount(x, a.id, today)),
-                    )
-                  }
-                />
+      ) : (
+        <>
+          <Action
+            title="Add Account"
+            primary
+            icon="plus"
+            onPress={() => edit({ table: 'accounts', link: current.id > 0 ? current.id : undefined })}
+          />
+          <ScrollView
+            ref={strip}
+            horizontal
+            style={{ flexGrow: 0, flexShrink: 0 }}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {tabs.map((tab, i) => (
+              <View key={tab.id} onLayout={(e) => positions.current.set(tab.id, e.nativeEvent.layout.x)}>
+                <Tap
+                  selected={index === i}
+                  style={{
+                    paddingHorizontal: 12,
+                    borderRadius: 16,
+                    backgroundColor: index === i ? t.tint : t.card,
+                  }}
+                  onPress={() => move(i)}
+                >
+                  <Label bold={index === i} color={index === i ? t.accent : t.muted}>
+                    {tab.name}
+                  </Label>
+                </Tap>
               </View>
-            </Card>
-          );
-        })}
+            ))}
+          </ScrollView>
+        </>
+      )}
+      <Animated.View style={{ flex: 1, transform: [{ translateX: offset }] }} {...pan.panHandlers}>
+        <FlatList
+          key={searching ? 'search' : current.id}
+          data={rows}
+          keyExtractor={(a) => String(a.id)}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={{ gap: 8, paddingBottom: 20 }}
+          ListHeaderComponent={summary}
+          ListEmptyComponent={
+            <Label muted>{searching ? 'No matching accounts.' : 'No accounts here.'}</Label>
+          }
+          renderItem={({ item: a }) => {
+            const amount = cash.get(a.id) ?? 0;
+            const held = reserved.get(a.id) ?? 0;
+            const mask = rowHidden(a.id);
+            const open = menu === a.id;
+            const manage = () => edit({ table: 'accounts', id: a.id });
+            return (
+              <Card style={{ padding: d.prefs.compact ? 8 : 12, gap: 8 }}>
+                <View style={[s.row, { gap: 0 }]}>
+                  <Tap onPress={manage} style={{ flex: 1 }}>
+                    <View style={[s.wrap, { justifyContent: 'space-between' }]}>
+                      <View style={{ flexGrow: 1, flexBasis: 152 }}>
+                        <Line
+                          title={a.name}
+                          icon={a.icon}
+                          color={a.color}
+                          sub={a.type + ' · ' + (membership.get(a.id)?.name ?? 'Uncategorized')}
+                        />
+                      </View>
+                      <Money value={amount} hidden={mask} />
+                    </View>
+                    {d.prefs.excluded.includes(a.id) && (
+                      <Label size={13} muted>
+                        Excluded from dashboard
+                      </Label>
+                    )}
+                  </Tap>
+                  <Tap
+                    label={'Actions for ' + a.name}
+                    style={iconButton}
+                    selected={open}
+                    onPress={() => {
+                      if (motion)
+                        LayoutAnimation.configureNext({ duration: 190, update: { type: 'easeInEaseOut' } });
+                      setMenu(open ? undefined : a.id);
+                    }}
+                  >
+                    <SymbolIcon name={open ? 'chevron-up' : 'dots-vertical'} />
+                  </Tap>
+                </View>
+                {!mask && amount >= 0 && warnings.has(a.id) && (
+                  <Label color={t.bad}>{warnings.get(a.id)}</Label>
+                )}
+                {!mask && amount < 0 && (
+                  <Label color={t.bad}>
+                    Negative balance. Review history and correct the entries or add an adjustment.
+                  </Label>
+                )}
+                {!!held && !mask && (
+                  <>
+                    <Line title="Available">
+                      <Money
+                        value={availableFunds(amount, held)}
+                        hidden={false}
+                        color={amount < held ? t.bad : t.text}
+                      />
+                    </Line>
+                    <Line title="Reserved for goals">
+                      <Money value={held} hidden={false} />
+                    </Line>
+                  </>
+                )}
+                {open && (
+                  <View style={s.wrap}>
+                    <Action title="History" onPress={() => go('History', a.id)} />
+                    <Action title="Edit or move" onPress={manage} />
+                    <Action
+                      danger
+                      title="Delete"
+                      onPress={() =>
+                        confirm(
+                          'Are you sure you want to delete this account?',
+                          a.name +
+                            ' will leave active totals. History stays available and linked schedules pause.' +
+                            (mask
+                              ? ' Any reserved funds will be released.'
+                              : held
+                                ? ' Reserved goal funds in this account will be released.'
+                                : ''),
+                          () => change((x) => deleteAccount(x, a.id, today)),
+                        )
+                      }
+                    />
+                  </View>
+                )}
+              </Card>
+            );
+          }}
+        />
       </Animated.View>
-    </>
+    </View>
   );
 }

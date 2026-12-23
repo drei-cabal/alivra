@@ -74,7 +74,7 @@ function Order({ group }: { group: 'widgets' | 'tabs' }) {
             {group === 'widgets' && (
               <Tap
                 label={(hidden ? 'Show ' : 'Hide ') + text}
-                style={{ width: 40, alignItems: 'center' }}
+                style={{ width: 48, alignItems: 'center' }}
                 onPress={() =>
                   prefs({
                     disabled: hidden ? p.disabled.filter((x) => x !== text) : [...p.disabled, p.widgets[i]!],
@@ -89,7 +89,7 @@ function Order({ group }: { group: 'widgets' | 'tabs' }) {
                 key={step}
                 label={'Move ' + text + (step < 0 ? ' up' : ' down')}
                 disabled={!items[i + step]}
-                style={{ width: 42, alignItems: 'center' }}
+                style={{ width: 48, alignItems: 'center' }}
                 onPress={() => move(i, step)}
               >
                 <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
@@ -110,6 +110,7 @@ export function Preferences() {
   return (
     <>
       <Card>
+        <Heading title="Appearance" />
         <Choices
           title="Theme"
           value={p.theme}
@@ -124,7 +125,10 @@ export function Preferences() {
         />
         <Toggle title="Compact spacing" on={p.compact} flip={() => prefs({ compact: !p.compact })} />
       </Card>
+      <Order group="widgets" />
+      <Order group="tabs" />
       <Card>
+        <Heading title="Privacy & security" />
         <Toggle title="Hide Home amounts" on={p.hidden} flip={() => prefs({ hidden: !p.hidden })} />
         {Number(Platform.Version) >= 30 ? (
           <Toggle
@@ -133,12 +137,16 @@ export function Preferences() {
             on={p.lock}
             flip={() => {
               if (p.lock || isSecure()) prefs({ lock: !p.lock });
-              else notify('Screen lock required', 'Set an Android PIN, pattern or password first.', 'warning');
+              else
+                notify('Screen lock required', 'Set an Android PIN, pattern or password first.', 'warning');
             }}
           />
         ) : (
           <Label muted>Device lock requires Android 11 or newer.</Label>
         )}
+      </Card>
+      <Card>
+        <Heading title="Financial automation" />
         <Toggle
           title="Automatic posting"
           sub="Post all due occurrences when opening the app, including overdue ones."
@@ -156,8 +164,6 @@ export function Preferences() {
           }
         />
       </Card>
-      <Order group="widgets" />
-      <Order group="tabs" />
     </>
   );
 }

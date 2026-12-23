@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { History } from '../src/screens/activity';
+import { History, Analytics, Activity } from '../src/screens/activity';
 import { App, Context, palette } from '../src/screens/ui';
 import { empty, entry } from '../src/ledger/model';
 
@@ -83,4 +83,109 @@ it('opens account history prefiltered and applies filter form choices on return'
   expect(screen.queryByText('Tea')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'New entry' }));
   expect(app.edit).toHaveBeenCalledWith({ table: 'ledger', account: 1 });
+});
+
+it('groups chronological days without changing largest-first order and resets filters', async () => {
+  const app = fixture();
+  await render(
+    <Context.Provider value={app}>
+      <History />
+    </Context.Provider>,
+  );
+  expect(screen.getAllByRole('header').map((x) => x.props.children)).toEqual([
+    '2026-12-03',
+    '2026-12-02',
+    '2026-12-01',
+  ]);
+  const tap = async (name: string) => fireEvent.press(screen.getByText(name));
+  await tap('Filters & sort');
+  await tap('Largest');
+  await tap('Done');
+  const list = within(screen.getByTestId('history-records'));
+  expect(list.queryByRole('header')).toBeNull();
+  expect(list.getAllByText(/^(Coffee|Deposit|Tea)$/).map((x) => x.props.children)).toEqual([
+    'Deposit',
+    'Coffee',
+    'Tea',
+  ]);
+  await tap('Filters & sort');
+  await fireEvent.press(screen.getByLabelText('Type, All'));
+  await fireEvent.changeText(screen.getByLabelText('Search type'), 'income');
+  await tap('Income');
+  await tap('Done');
+  expect(screen.getByText('1 record')).toBeTruthy();
+  await tap('Filters & sort');
+  await tap('Reset filters');
+  await tap('Done');
+  expect(screen.getByText('3 records')).toBeTruthy();
+});
+it('keeps both transfer legs private in global history and account name searches', async () => {
+  const app = fixture();
+  app.d.prefs.libraries = [{ id: 1, name: 'Private', members: [1] }];
+  app.d.prefs.libraryMasks = { '1': true };
+  app.d.ledger.push(
+    entry({ id: 4, kind: 'transfer', account_id: 2, destination_id: 1, day: app.today, centavos: 777 }),
+  );
+  await render(
+    <Context.Provider value={app}>
+      <History />
+    </Context.Provider>,
+  );
+  expect(screen.getByText('₱10.00')).toBeTruthy();
+  expect(screen.queryByText(/₱7.77/)).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText('Search'), 'Wallet');
+  expect(screen.queryByText(/₱/)).toBeNull();
+});
+
+it('keeps narrow History controls accessible and uses the current filter for new entries', async () => {
+  const app = fixture();
+  app.t = palette(app.d.prefs, false, 320, 1.3);
+  await render(
+    <Context.Provider value={app}>
+      <History account={1} />
+    </Context.Provider>,
+  );
+  const bar = within(screen.getByTestId('history-toolbar'));
+  const press = (name: string) => fireEvent.press(bar.getByRole('button', { name }));
+  expect(bar.getByLabelText('Search')).toBeTruthy();
+  await press('Filters & sort');
+  await fireEvent.press(screen.getByText('Bank'));
+  await fireEvent.press(screen.getByText('Done'));
+  await press('New entry');
+  expect(app.edit).toHaveBeenCalledWith({ table: 'ledger', account: 2 });
+  await press('Filters & sort');
+  await fireEvent.press(screen.getByText('Reset filters'));
+  await fireEvent.press(screen.getByText('Done'));
+  await press('New entry');
+  expect(app.edit).toHaveBeenLastCalledWith({ table: 'ledger', account: undefined });
+});
+it('hides the combined report, recent postings and changed amounts without hiding unrelated accounts', async () => {
+  const app = fixture();
+  app.d.prefs.libraries = [{ id: 1, name: 'Private', members: [1] }];
+  app.d.prefs.libraryMasks = { '1': true };
+  app.d.corrections.push({
+    id: 1,
+    label: 'Corrected',
+    account_id: 2,
+    destination_id: null,
+    day: app.today,
+    centavos: 200,
+    updated: 12345,
+  });
+  const ui = await render(
+    <Context.Provider value={app}>
+      <Analytics />
+      <Activity row={app.d.ledger[0]!} />
+    </Context.Provider>,
+  );
+  expect(screen.queryByText(/₱/)).toBeNull();
+  await fireEvent.press(screen.getByText('Bank'));
+  expect(screen.getAllByText('₱10.00').length).toBeGreaterThan(0);
+  await ui.rerender(
+    <Context.Provider value={app}>
+      <History />
+    </Context.Provider>,
+  );
+  expect(screen.queryByText('₱123.45')).toBeNull();
+  expect(screen.getByText('₱2.00')).toBeTruthy();
 });

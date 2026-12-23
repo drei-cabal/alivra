@@ -146,6 +146,8 @@ export const preferences = z.strictObject({
   compact: z.boolean(),
   hidden: z.boolean(),
   accountsHidden: z.boolean().optional(),
+  // Overrides for All (-1), Uncategorized (0) and custom category IDs.
+  libraryMasks: z.record(z.string().regex(/^(?:-1|0|[1-9]\d*)$/), z.boolean()).optional(),
   libraries: z.array(z.strictObject({ id, name, hidden: z.boolean().optional(), members: z.array(id) })).default([]),
   excluded: z.array(id).default([]),
   auto: z.boolean(),

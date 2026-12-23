@@ -4,20 +4,7 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Data, Rule } from '../ledger/model';
 import { loanTotals, nextDue, outstanding, post, saved, spent } from '../ledger/finance';
-import {
-  Action,
-  Card,
-  Field,
-  Heading,
-  Label,
-  Line,
-  Meter,
-  Money,
-  s,
-  useApp,
-  Page,
-  Glyph,
-} from './ui';
+import { Action, Card, Field, Heading, Label, Line, Meter, Money, s, useApp, Page, Glyph } from './ui';
 import { Activity } from './activity';
 import { DividedList } from './planRows';
 import { deliveryReminder } from '../ledger/commerce';
@@ -26,43 +13,58 @@ export function PlanMenu() {
   const { go, d, today } = useApp();
   const incoming = d.parcels.filter((p) => p.status !== 'Delivered');
   const reminders = incoming.filter((p) => deliveryReminder(p, today)).length;
-  return (
-    <DividedList>
-      {(
+  const groups: [string, [Page, Glyph, number, string][]][] = [
+    [
+      'Financial planning',
+      [
+        ['Budgets', 'chart-donut', d.budgets.length, 'Spending limits'],
+        ['Savings', 'piggy-bank', activeGoals(d).length, 'Reserved funds and goals'],
+        ['Recurring', 'calendar-sync', d.rules.length, 'Upcoming and paused schedules'],
+      ],
+    ],
+    [
+      'Financial obligations',
+      [
+        ['Loans', 'hand-coin', d.debts.filter((x) => !x.provider).length, 'Borrowing and lending'],
         [
-          ['Budgets', 'chart-donut', d.budgets.length, 'Weekly, monthly and custom limits'],
-          ['Savings', 'piggy-bank', activeGoals(d).length, 'Set money aside for goals'],
-          ['Recurring', 'calendar-sync', d.rules.length, 'Review upcoming payments'],
-          ['Loans', 'hand-coin', d.debts.filter((x) => !x.provider).length, 'Track borrowing and lending'],
-          [
-            'PayLater',
-            'credit-card-outline',
-            d.debts.filter((x) => x.provider).length,
-            'Purchases and payments',
-          ],
-          [
-            'Parcels',
-            'package-variant-closed',
-            incoming.length,
-            reminders ? 'Delivery reminders · ' + reminders : 'Track incoming orders',
-          ],
-          [
-            'Shopping',
-            'cart-outline',
-            d.carts.filter((c) => !c.ledger_id).length,
-            'Shopping lists and checkout',
-          ],
-        ] as [Page, Glyph, number, string][]
-      ).map(([name, icon, n, desc]) => (
-        <Line key={name} icon={icon} title={name + ' · ' + n} sub={desc} onPress={() => go(name)} />
+          'PayLater',
+          'credit-card-outline',
+          d.debts.filter((x) => x.provider).length,
+          'Purchases and payments',
+        ],
+      ],
+    ],
+    [
+      'Purchases and orders',
+      [
+        [
+          'Parcels',
+          'package-variant-closed',
+          incoming.length,
+          reminders ? 'Delivery reminders · ' + reminders : 'Incoming orders',
+        ],
+        ['Shopping', 'cart-outline', d.carts.filter((c) => !c.ledger_id).length, 'Open carts and receipts'],
+      ],
+    ],
+  ];
+  return (
+    <>
+      {groups.map(([title, rows]) => (
+        <View key={title} style={{ gap: 8 }}>
+          <Heading title={title} />
+          <DividedList>
+            {rows.map(([name, icon, n, desc]) => (
+              <Line key={name} icon={icon} title={name + ' · ' + n} sub={desc} onPress={() => go(name)} />
+            ))}
+          </DividedList>
+        </View>
       ))}
-    </DividedList>
+    </>
   );
 }
 
 export function Progress({
   item,
-  goal = false,
 }: {
   item: Data['budgets'][number] | Data['goals'][number];
   goal?: boolean;
@@ -81,6 +83,17 @@ export function Progress({
         ? 'This week'
         : 'This month';
   const done = value >= max;
+  const overdue = isGoal && !done && item.deadline && item.deadline < today;
+  const over = !isGoal && value > max;
+  const tone = d.prefs.hidden
+    ? t.muted
+    : over
+      ? t.bad
+      : overdue
+        ? t.warning
+        : isGoal && done
+          ? t.good
+          : t.accent;
   return (
     <View style={{ gap: 8 }}>
       <Line
@@ -88,19 +101,34 @@ export function Progress({
         sub={desc}
         onPress={() => edit({ table: isGoal ? 'goals' : 'budgets', id: item.id })}
       >
-        <Label bold color={!isGoal && value > max ? t.bad : t.accent}>
-          {goal && done ? 'Complete' : Math.round((value / max) * 100) + '%'}
+        <Label bold color={t.accent}>
+          Edit
         </Label>
       </Line>
-      <Meter max={max} value={value} />
+      {!d.prefs.hidden && <Meter max={max} value={isGoal ? Math.min(value, max) : value} />}
       <View style={s.between}>
+        <Label bold color={tone} style={s.grow}>
+          {d.prefs.hidden
+            ? 'Remaining'
+            : over
+              ? 'Over'
+              : isGoal && done
+                ? 'Complete'
+                : overdue
+                  ? 'Past target date'
+                  : 'Remaining'}
+        </Label>
+        <Money value={over ? value - max : Math.max(0, max - value)} size={18} color={tone} />
+      </View>
+      <View style={s.wrap}>
+        <Label muted size={13}>
+          {isGoal ? 'Reserved' : 'Spent'}
+        </Label>
         <Money value={value} size={14} />
-        <View style={[s.row, { flexShrink: 1 }]}>
-          <Label muted size={13}>
-            {value > max ? 'Over' : 'Left'}
-          </Label>
-          <Money value={Math.abs(max - value)} size={14} color={value > max && !isGoal ? t.bad : t.muted} />
-        </View>
+        <Label muted size={13}>
+          {isGoal ? 'Target' : 'Limit'}
+        </Label>
+        <Money value={max} size={14} />
       </View>
     </View>
   );
@@ -132,9 +160,6 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
           <Progress item={item} goal={!budgets} />
           {'target' in item ? (
             <>
-              <Line title="Target">
-                <Money value={item.target} />
-              </Line>
               <View style={s.wrap}>
                 <Action title="Contribute" onPress={() => edit({ table: 'allocations', link: item.id })} />
                 {saved(d, item.id, today) > 0 && (
@@ -167,9 +192,9 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
                   ))}
             </>
           ) : (
-            <Line title={d.categories.find((c) => c.id === item.category_id)?.name ?? 'All categories'}>
-              <Money value={item.limit_amount} />
-            </Line>
+            <Label muted size={13}>
+              {d.categories.find((c) => c.id === item.category_id)?.name ?? 'All categories'}
+            </Label>
           )}
         </Card>
       ))}
@@ -179,7 +204,12 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
 export function Loans({ payLater = false }: { payLater?: boolean }) {
   const { d, today, edit, go } = useApp();
   const [query, search] = useState('');
-  const { amounts } = loanTotals(d, today);
+  const totals = loanTotals(d, today);
+  const principals = new Map(
+    d.ledger
+      .filter((e) => e.kind === 'borrow' || e.kind === 'lend' || e.kind === 'purchase')
+      .map((e) => [e.debt_id, e]),
+  );
   const matches = d.debts.filter(
     (x) =>
       !!x.provider === payLater &&
@@ -193,6 +223,22 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
         icon="plus"
         onPress={() => edit({ table: 'debts', payLater })}
       />
+      <Card tinted>
+        {payLater ? (
+          <Line title="PayLater outstanding">
+            <Money value={totals.payLater} size={20} />
+          </Line>
+        ) : (
+          <>
+            <Line title="You owe">
+              <Money value={totals.debts} size={18} />
+            </Line>
+            <Line title="Owed to you">
+              <Money value={totals.receivables} size={18} />
+            </Line>
+          </>
+        )}
+      </Card>
       <Field
         title={payLater ? 'Search PayLater' : 'Search loans'}
         value={query}
@@ -211,15 +257,30 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
                 : 'No loans yet.'}
           </Label>
         )}
-        {matches.map((x) => (
-          <Line
-            key={x.id}
-            title={payLater ? x.name + ' · ' + x.provider : x.name}
-            onPress={() => go(payLater ? 'Purchase' : 'Loan', x.id)}
-          >
-            <Money value={amounts.get(x.id) ?? 0} />
-          </Line>
-        ))}
+        {matches.map((x) => {
+          const principal = principals.get(x.id)!;
+          const amount = totals.amounts.get(x.id) ?? 0;
+          const status =
+            principal.day > today
+              ? 'Upcoming'
+              : !amount
+                ? 'Paid'
+                : amount < principal.centavos
+                  ? 'Partly paid'
+                  : 'Pending';
+          const due = x.due && (amount && x.due < today ? 'Overdue · ' : 'Due ') + x.due;
+          const direction = !payLater && (x.side === 'borrow' ? 'Borrowed' : 'Lent');
+          return (
+            <Line
+              key={x.id}
+              title={payLater ? x.name + ' · ' + x.provider : x.name}
+              sub={[direction, status, due].filter(Boolean).join(' · ')}
+              onPress={() => go(payLater ? 'Purchase' : 'Loan', x.id)}
+            >
+              <Money value={amount} />
+            </Line>
+          );
+        })}
       </DividedList>
     </>
   );
@@ -238,6 +299,7 @@ export function LoanDetail({ id, payLater = false }: { id: number; payLater?: bo
   const payments = rows
     .filter((e) => e !== principal)
     .sort((a, b) => b.day.localeCompare(a.day) || b.id - a.id);
+  const payable = outstanding(d, id, '9999-12-31');
   const account = d.accounts.find((a) => a.id === principal.account_id);
   return (
     <>
@@ -264,7 +326,8 @@ export function LoanDetail({ id, payLater = false }: { id: number; payLater?: bo
         {!!principal.note && <Label>{principal.note}</Label>}
         {!!principal.tags && <Label muted>{principal.tags}</Label>}
       </Card>
-      {left > 0 && (
+      {left > payable && <Label muted>Scheduled payments count toward your payment limit.</Label>}
+      {left > 0 && payable > 0 && (
         <Action
           primary
           title={
@@ -294,14 +357,16 @@ export function Schedule({ r, day }: { r: Rule; day: string }) {
       icon="calendar-month-outline"
       sub={
         r.paused
-          ? 'Paused'
+          ? day
+            ? 'Paused · Next unposted ' + day
+            : 'Paused'
           : !day
             ? 'Finished'
             : (day < today ? 'Overdue' : day === today ? 'Due today' : 'Upcoming') + ' · ' + day
       }
       onPress={() => edit({ table: 'rules', id: r.id })}
     >
-      <Money value={r.centavos} color={day < today && !r.paused ? t.bad : t.text} />
+      <Money value={r.centavos} color={day && day < today && !r.paused ? t.bad : t.text} />
     </Line>
   );
 }

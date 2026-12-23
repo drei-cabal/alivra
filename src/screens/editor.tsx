@@ -1,10 +1,16 @@
 import { initial, apply, removeRecord } from '../ledger/actions';
 import { useConfirm } from './dialogs';
-import React, { useState } from 'react';
-import { Modal, ScrollView, View, KeyboardAvoidingView } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Modal, ScrollView, View, KeyboardAvoidingView, Text } from 'react-native';
+import { DateField, useGuardedClose } from './dateField';
+import { accountMasked } from './library';
+import { accountTotals, availableFunds } from '../ledger/balances';
+import { validDay } from '../ledger/calendar';
+import { delta } from '../ledger/finance';
+import { parseAmount } from '../ledger/money';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, icons } from '../ledger/model';
-import { fundingAccounts } from '../ledger/savings';
+import { colors, icons, entry, Entry } from '../ledger/model';
+import { fundingAccounts, reservations } from '../ledger/savings';
 import {
   Action,
   Choices,
@@ -32,17 +38,38 @@ const titles = {
 };
 export function Sheet({ editor: e }: { editor: Editor }) {
   const confirm = useConfirm();
-  const { d, t, today, change, edit, busy } = useApp();
+  const { d, t, today, change, edit, busy, motion, saved } = useApp();
   const insets = useSafeAreaInsets();
-  const [f, set] = useState(() => initial(d, e, today));
+  const [original] = useState(() => {
+    const form = initial(d, e, today);
+    if (
+      !e.id &&
+      !e.account &&
+      !e.withdraw &&
+      (e.table === 'rules' || e.table === 'allocations' || (e.table === 'ledger' && !e.link)) &&
+      d.accounts.filter((a) => !a.archived).length > 1
+    )
+      form.account_id = 'choose';
+    return form;
+  });
+  const [f, set] = useState(original);
+  const [error, showError] = useState('');
+  const [reveal, setReveal] = useState(false);
   const { table: k, id } = e;
   const close = () => edit(null);
-  const update = (key: string, v: string) =>
+  const requestClose = useGuardedClose(
+    Object.keys(f).some((key) => f[key] !== (original[key] ?? '')),
+    close,
+  );
+  const update = (key: string, v: string) => {
+    showError('');
     set((old) => ({
       ...old,
       [key]: v,
       ...(key === 'type' || key === 'kind' ? { category_id: '', parent_id: '' } : {}),
+      ...(key === 'account_id' && v === old.destination_id ? { destination_id: '' } : {}),
     }));
+  };
   const field = (key: string, label: string, number = false, placeholder?: string) => (
     <Field
       title={label}
@@ -55,7 +82,9 @@ export function Sheet({ editor: e }: { editor: Editor }) {
   const choose = (key: string, label: string, opts: readonly Option[]) => (
     <Choices title={label} value={f[key] ?? ''} set={(v) => update(key, v)} options={opts} />
   );
-  const date = (key: string, label: string) => field(key, label, false, 'YYYY-MM-DD');
+  const date = (key: string, label: string) => (
+    <DateField title={label} value={f[key] ?? ''} set={(v) => update(key, v)} />
+  );
   const amount = (label = 'Amount') => (
     <>
       {field('amount', label + ' · PHP', true, '0.00')}
@@ -97,7 +126,11 @@ export function Sheet({ editor: e }: { editor: Editor }) {
             ? f.side === 'borrow'
               ? 'Destination account'
               : 'Source account'
-            : 'Account',
+            : f.kind === 'income' || f.kind === 'opening'
+              ? 'Destination account'
+              : k !== 'allocations' && ['transfer', 'expense'].includes(f.kind!)
+                ? 'Source account'
+                : 'Account',
       [
         ...(legacy || (payment && !payLaterPayment) ? [['', 'No account'] as Option] : []),
         ...src
@@ -137,8 +170,60 @@ export function Sheet({ editor: e }: { editor: Editor }) {
     );
   const lockedKind =
     !!receipt || !!f.parcel_id || !!e.link || ['opening', 'repay', 'collect'].includes(f.kind!);
+  const maskAmount =
+    !!id &&
+    !['accounts', 'categories'].includes(k) &&
+    !reveal &&
+    (d.prefs.hidden ||
+      (!['goals', 'budgets'].includes(k) &&
+        [original.account_id, original.destination_id, f.account_id, f.destination_id].some(
+          (value) => Number(value) > 0 && accountMasked(d.prefs, Number(value)),
+        )));
+  const contextName = payment
+    ? d.debts.find((x) => x.id === (e.link ?? Number(f.debt_id)))?.name
+    : k === 'allocations'
+      ? d.goals.find((x) => x.id === (e.link ?? Number(f.goal_id)))?.name
+      : '';
+  function inputError() {
+    if (f.account_id === 'choose')
+      return k === 'debts'
+        ? f.side === 'borrow'
+          ? 'Select a destination account.'
+          : 'Select a source account.'
+        : payment
+          ? 'Select a payment account.'
+          : 'Select an account.';
+    if (!['ledger', 'allocations', 'rules'].includes(k) && !f.name?.trim()) return 'Enter a name.';
+    if (k !== 'categories' && k !== 'accounts') {
+      try {
+        parseAmount(f.amount!, ['adjustment', 'opening'].includes(f.kind!));
+      } catch (err) {
+        return (err as Error).message;
+      }
+    }
+    if (f.kind === 'transfer' && (!Number(f.destination_id) || f.destination_id === f.account_id))
+      return 'Choose a different destination account.';
+    if (purchase && !f.provider?.trim()) return 'Enter a PayLater provider.';
+    const dates =
+      k === 'rules'
+        ? ['start']
+        : k === 'budgets' && f.period === 'custom'
+          ? ['start', 'end']
+          : ['ledger', 'debts', 'allocations'].includes(k) || (k === 'accounts' && !id && !!f.amount)
+            ? ['day']
+            : [];
+    if (purchase || f.due) dates.push('due');
+    if (f.deadline) dates.push('deadline');
+    if (dates.some((key) => !validDay(f[key] ?? ''))) return 'Check dates. Use YYYY-MM-DD.';
+    return '';
+  }
   return (
-    <Modal visible animationType="slide" onRequestClose={close} statusBarTranslucent>
+    <Modal
+      visible
+      animationType={motion ? 'slide' : 'none'}
+      onRequestClose={requestClose}
+      statusBarTranslucent
+    >
       <KeyboardAvoidingView
         behavior="height"
         style={{ flex: 1, backgroundColor: t.page, paddingTop: insets.top + 10 }}
@@ -156,7 +241,7 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                   ? 'withdrawal'
                   : titles[k]}
           </Label>
-          <Tap label="Close" onPress={close} style={{ width: 46, alignItems: 'center' }}>
+          <Tap label="Close" onPress={requestClose} style={{ width: 48, alignItems: 'center' }}>
             <SymbolIcon name="close" />
           </Tap>
         </View>
@@ -165,6 +250,24 @@ export function Sheet({ editor: e }: { editor: Editor }) {
             <Action primary title="Create an account first" onPress={() => edit({ table: 'accounts' })} />
           ) : (
             <>
+              {!!contextName && <Label bold>{contextName}</Label>}
+              {maskAmount ? (
+                <Action title="Reveal amount" onPress={() => setReveal(true)} />
+              ) : (
+                !receipt &&
+                !['accounts', 'categories'].includes(k) &&
+                amount(
+                  k === 'budgets'
+                    ? 'Spending limit'
+                    : k === 'goals'
+                      ? 'Target'
+                      : k === 'debts'
+                        ? purchase
+                          ? 'Purchase amount'
+                          : 'Principal'
+                        : 'Amount',
+                )
+              )}
               {!['ledger', 'allocations', 'rules'].includes(k) &&
                 field('name', purchase ? 'Product name' : k === 'debts' ? 'Person or organization' : 'Name')}
               {(k === 'accounts' || k === 'categories') && (
@@ -231,7 +334,7 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                       Principal only. No account records an external payment without moving tracked money.
                     </Label>
                   )}
-                  {receipt ? (
+                  {receipt && !maskAmount && (
                     <>
                       <Label bold>Shopping receipt</Label>
                       {d.items
@@ -241,20 +344,19 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                             <Label>{item.name}</Label>
                             <View style={s.row}>
                               <Label muted>{item.quantity} ×</Label>
-                              <Money value={item.centavos} />
+                              <Money hidden={false} value={item.centavos} />
                               <Label muted>=</Label>
-                              <Money value={item.quantity * item.centavos} />
+                              <Money hidden={false} value={item.quantity * item.centavos} />
                             </View>
                           </View>
                         ))}
-                      <Money value={Number(f.centavos)} />
+                      <Money hidden={false} value={Number(f.centavos)} />
                       <Label muted>Delete this expense to reopen the cart and correct items.</Label>
                     </>
-                  ) : (
-                    amount()
                   )}
                   {account()}
                   {f.kind === 'transfer' && account(true)}
+                  {k === 'ledger' && <Preview editor={e} form={f} />}
                   {['income', 'expense'].includes(f.kind!) && category(f.kind!)}
                   {k === 'rules' && (
                     <>
@@ -267,7 +369,6 @@ export function Sheet({ editor: e }: { editor: Editor }) {
               )}
               {k === 'budgets' && (
                 <>
-                  {amount('Spending limit')}
                   {category('expense')}
                   {choose('period', 'Period', options(['week', 'month', 'custom']))}
                   {f.period === 'custom' && (
@@ -278,12 +379,7 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                   )}
                 </>
               )}
-              {k === 'goals' && (
-                <>
-                  {amount('Target')}
-                  {date('deadline', 'Deadline (optional)')}
-                </>
-              )}
+              {k === 'goals' && <>{date('deadline', 'Deadline (optional)')}</>}
               {k === 'allocations' && (
                 <>
                   <Label muted>
@@ -291,14 +387,13 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                       ? 'Release reserved money in its funding account. This does not transfer cash.'
                       : 'Reserve money already in this account. Your cash balance stays the same.'}
                   </Label>
-                  {amount()}
                   {account()}
+                  <Preview editor={e} form={f} />
                 </>
               )}
               {purchase && (
                 <>
                   {field('provider', 'Provider')}
-                  {amount('Purchase amount')}
                   {linkedParcel && (
                     <Label muted>
                       Changing this amount updates {linkedParcel.name} in Parcels. To delete the purchase,
@@ -324,8 +419,8 @@ export function Sheet({ editor: e }: { editor: Editor }) {
                       ? 'Existing external loan. Linking it changes historical cash.'
                       : 'Choose the account used for the principal. Payments can use another account.'}
                   </Label>
-                  {amount('Principal')}
                   {account()}
+                  <Preview editor={e} form={f} />
                   {date('due', 'Due date (optional)')}
                 </>
               )}
@@ -341,19 +436,102 @@ export function Sheet({ editor: e }: { editor: Editor }) {
           )}
         </ScrollView>
         {!needAccount && (
-          <View style={{ paddingHorizontal: 20, paddingVertical: 10, paddingBottom: insets.bottom + 12 }}>
+          <View
+            style={{ paddingHorizontal: 20, paddingVertical: 8, paddingBottom: insets.bottom + 8, gap: 8 }}
+          >
+            {!!error && (
+              <Text accessibilityLiveRegion="polite" style={{ color: t.bad, fontSize: 14 }}>
+                {error}
+              </Text>
+            )}
             <Action
               primary
               icon="check"
               title="Save"
               disabled={busy}
               onPress={async () => {
-                if (await change((x) => apply(x, e, f, today))) close();
+                const invalid = inputError();
+                if (invalid) return showError(invalid);
+                if (await change((x) => apply(x, e, f, today))) {
+                  close();
+                  saved?.();
+                }
               }}
             />
           </View>
         )}
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+// Advisory only. Never project an edit on top of its original posting or a
+// backdated entry onto today's cash. Submission still validates every date.
+function Preview({ editor, form: f }: { editor: Editor; form: Record<string, string> }) {
+  const { d, t, today } = useApp();
+  const source = Number(f.account_id);
+  const dest = f.kind === 'transfer' ? Number(f.destination_id) : 0;
+  const masked =
+    d.prefs.hidden || !source || accountMasked(d.prefs, source) || (!!dest && accountMasked(d.prefs, dest));
+  const balances = useMemo(
+    () =>
+      masked
+        ? null
+        : {
+            cash: accountTotals(d, today),
+            held: reservations(d, today),
+          },
+    [d, today, masked],
+  );
+  if (!balances) return null;
+  const allocation = editor.table === 'allocations';
+  const kind = (editor.table === 'debts' ? f.side : f.kind) as Entry['kind'];
+  let cents = 0;
+  if (!editor.id && f.day === today && (!dest || dest !== source) && (kind !== 'transfer' || dest)) {
+    try {
+      cents = parseAmount(f.amount!, kind === 'adjustment');
+    } catch {
+      /* Incomplete input shows current funds only. */
+    }
+  }
+  return (
+    <View style={{ padding: 12, gap: 8, borderRadius: 12, backgroundColor: t.card }}>
+      <Label size={13} muted>
+        {cents ? 'Available today → after entry' : 'Available today'}
+      </Label>
+      {[source, ...(dest && dest !== source ? [dest] : [])].map((id) => {
+        const available = availableFunds(balances.cash.get(id) ?? 0, balances.held.get(id) ?? 0);
+        const effect = allocation
+          ? f.withdraw === 'yes'
+            ? cents
+            : -cents
+          : delta(
+              entry({
+                kind,
+                id: 0,
+                account_id: source,
+                destination_id: dest || null,
+                centavos: cents,
+                day: today,
+              }),
+              id,
+            );
+        const after = available === null ? null : availableFunds(available, -effect);
+        return (
+          <View key={id} style={{ gap: 4 }}>
+            {!!dest && <Label size={13}>{d.accounts.find((a) => a.id === id)?.name}</Label>}
+            <View style={s.wrap}>
+              <Money value={available} />
+              {!!cents && (
+                <>
+                  <Label>→</Label>
+                  <Money value={after} color={after !== null && after < 0 ? t.bad : t.text} />
+                </>
+              )}
+            </View>
+          </View>
+        );
+      })}
+    </View>
   );
 }

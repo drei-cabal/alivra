@@ -13,6 +13,7 @@ import {
   View,
   useAnimatedValue,
   useColorScheme,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -25,7 +26,7 @@ import { confirmCredential, isUnlocked } from '../../modules/device-credential';
 import { localDay } from '../ledger/calendar';
 import { load, save } from '../ledger/storage';
 import { App, Context, Editor, Glyph, Label, Page, palette, s, SymbolIcon, Tap, useApp } from './ui';
-import { Parcels, ParcelDetail, Shopping, Cart } from './commerce';
+import { Parcels, ParcelDetail, Shopping, Cart, CartFooter } from './commerce';
 import { Home } from './home';
 import { AccountLibrary, LibraryEditor } from './library';
 import { Categories, Analytics, History } from './activity';
@@ -104,6 +105,8 @@ function NavigationTab({ name, active, motion }: { name: TabName; active: boolea
       onPress={() => go(name)}
       style={({ pressed }) => ({
         flex: 1,
+        minWidth:
+          name === 'Accounts' && t.width / t.fontScale < 310 ? Math.max(48, Math.min(84, t.width - 192)) : 48,
         minHeight: 48,
         alignItems: 'center',
         justifyContent: 'center',
@@ -135,8 +138,7 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
   switch (page) {
     case 'Home':
       return <Home />;
-    case 'Accounts':
-      return <AccountLibrary />;
+
     case 'Categories':
       return <Categories />;
     case 'Analytics':
@@ -175,63 +177,86 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
 }
 type PageProps = { page: Page; account?: number; back: () => void };
 
-function PageContent({ page, account, back, motion }: PageProps & { motion: boolean }) {
+function PageContent({
+  page,
+  account,
+  back,
+  motion,
+  inactive = false,
+  reverse = false,
+}: PageProps & { motion: boolean; inactive?: boolean; reverse?: boolean }) {
   const { d, t, today, edit } = useApp();
   const [dragging, setDragging] = useState(false);
   const progress = useAnimatedValue(motion ? 0 : 1);
   useEffect(() => {
+    if (inactive) {
+      progress.setValue(0);
+      return;
+    }
     if (!motion) {
       progress.setValue(1);
       return;
     }
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: 185,
+      duration: reverse || !(page in nav) ? 235 : 190,
       easing: easeOut,
       useNativeDriver: true,
     });
     animation.start();
     return () => animation.stop();
-  }, [motion, progress]);
+  }, [motion, progress, inactive, page, reverse]);
   return (
     <Animated.View
       style={{
+        display: inactive ? 'none' : 'flex',
         flex: 1,
         opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] }),
-        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
+        transform: [
+          {
+            translateX: progress.interpolate({
+              inputRange: [0, 1],
+              outputRange: [reverse ? -22 : page in nav ? 0 : 26, 0],
+            }),
+          },
+        ],
       }}
     >
       <StatusBar barStyle={t.dark ? 'light-content' : 'dark-content'} />
-      <View style={[s.row, { paddingHorizontal: 19, paddingVertical: t.gap }]}>
-        {!(page in nav) && (
-          <Tap label="Back" style={{ width: 42 }} onPress={back}>
-            <SymbolIcon name="arrow-left" />
-          </Tap>
-        )}
-        <View style={s.grow}>
-          {page === 'Home' && (
-            <Label size={14} muted>
-              {new Date(today + 'T12:00:00').toLocaleDateString('en-PH', {
-                weekday: 'long',
-                month: 'long',
-                day: 'numeric',
-              })}
-            </Label>
+      {page !== 'Accounts' && (
+        <View style={[s.row, { paddingHorizontal: 16, paddingVertical: 8, minHeight: 60 }]}>
+          {!(page in nav) && (
+            <Tap label="Back" style={{ width: 48 }} onPress={back}>
+              <SymbolIcon name="arrow-left" />
+            </Tap>
           )}
-          <Label size={28} bold>
-            {page === 'Home' ? 'Overview' : page}
-          </Label>
+          <View style={s.grow}>
+            {page === 'Home' && (
+              <Label size={14} muted>
+                {new Date(today + 'T12:00:00').toLocaleDateString('en-PH', {
+                  weekday: 'long',
+                  month: 'long',
+                  day: 'numeric',
+                })}
+              </Label>
+            )}
+            <Label size={26} bold header>
+              {page === 'Home' ? 'Overview' : page}
+            </Label>
+          </View>
         </View>
-      </View>
-      {page === 'History' ? (
-        <View style={{ flex: 1, paddingHorizontal: 17, paddingBottom: 8, gap: t.gap }}>
+      )}
+      {page === 'Accounts' ? (
+        <AccountLibrary />
+      ) : page === 'History' ? (
+        <View style={{ flex: 1, paddingHorizontal: 16, paddingBottom: 8, gap: t.gap }}>
           <History account={account} />
         </View>
       ) : (
         <ScrollView
           scrollEnabled={!dragging}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 17, gap: t.gap, paddingBottom: 20 }}
+          contentContainerStyle={{ paddingHorizontal: 16, gap: t.pad, paddingBottom: 24 }}
         >
           {page === 'Manage Categories' ? (
             <LibraryEditor setDragging={setDragging} />
@@ -240,15 +265,22 @@ function PageContent({ page, account, back, motion }: PageProps & { motion: bool
           )}
         </ScrollView>
       )}
+      {page === 'Cart' && <CartFooter id={account!} />}
       {page === 'Home' && (
-        <View style={{ paddingHorizontal: 17, paddingVertical: 8 }}>
+        <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
           <Tap
             label={d.accounts.some((a) => !a.archived) ? 'New transaction' : 'Add your first account'}
-            style={{ ...s.row, backgroundColor: t.accent, borderRadius: 17, minHeight: 48 }}
+            style={{
+              ...s.row,
+              backgroundColor: t.accent,
+              borderRadius: 12,
+              minHeight: 52,
+              paddingHorizontal: 12,
+            }}
             onPress={() => edit({ table: d.accounts.some((a) => !a.archived) ? 'ledger' : 'accounts' })}
           >
             <SymbolIcon name="plus" size={22} color={t.on} />
-            <Label bold color={t.on}>
+            <Label bold color={t.on} style={{ flexShrink: 1 }}>
               {d.accounts.some((a) => !a.archived) ? 'New transaction' : 'Add your first account'}
             </Label>
           </Tap>
@@ -258,9 +290,55 @@ function PageContent({ page, account, back, motion }: PageProps & { motion: bool
   );
 }
 
+const SaveContext = React.createContext(0);
+function SaveStatus() {
+  const tick = React.useContext(SaveContext),
+    { t } = useApp();
+  const [visible, set] = useState(false);
+  useEffect(() => {
+    if (!tick) return;
+    set(true);
+    const handle = setTimeout(() => set(false), 1700);
+    return () => clearTimeout(handle);
+  }, [tick]);
+  return visible ? (
+    <View
+      pointerEvents="none"
+      style={{
+        alignSelf: 'center',
+        marginVertical: 4,
+        backgroundColor: t.text,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        borderRadius: 16,
+      }}
+    >
+      <Text accessibilityLiveRegion="polite" style={{ color: t.card, fontWeight: '600' }}>
+        Saved
+      </Text>
+    </View>
+  ) : null;
+}
 function Frame({ page, account, back }: PageProps) {
   const { d, t, motion } = useApp();
   const inset = useSafeAreaInsets();
+  const parents: Partial<Record<Page, Page>> = {
+    Loan: 'Loans',
+    Purchase: 'PayLater',
+    Parcel: 'Parcels',
+    Cart: 'Shopping',
+    'Manage Categories': 'Accounts',
+  };
+  const parent = parents[page];
+  const previous = useRef<Page>(page);
+  const [reverse, setReverse] = useState(false);
+  React.useLayoutEffect(() => {
+    if (previous.current !== page) {
+      setReverse(parents[previous.current] === page || (!(previous.current in nav) && page in nav));
+      previous.current = page;
+    }
+  }, [page]);
+
   return (
     <View
       onLayout={SplashScreen.hide}
@@ -272,7 +350,18 @@ function Frame({ page, account, back }: PageProps) {
         paddingRight: inset.right,
       }}
     >
-      <PageContent key={page + String(account)} page={page} account={account} back={back} motion={motion} />
+      {(parent ? [parent, page] : [page]).map((name) => (
+        <PageContent
+          key={name + String(name === page ? account : undefined)}
+          page={name}
+          account={name === page ? account : undefined}
+          back={back}
+          motion={motion}
+          reverse={reverse}
+          inactive={name !== page}
+        />
+      ))}
+      <SaveStatus />
       <View
         style={{
           flexDirection: 'row',
@@ -319,6 +408,8 @@ export default function Workspace() {
 
 function LedgerWorkspace() {
   const notify = useNotice();
+  const [hiding, setHiding] = useState(false);
+  const [saved, signal] = useState(0);
   const motion = useMotionEnabled();
   const db = useSQLiteContext(),
     scheme = useColorScheme();
@@ -436,10 +527,13 @@ function LedgerWorkspace() {
     if (locked || !data?.prefs.auto) return;
     if (hasDue(data, today)) void change((x) => postDue(x, today));
   }, [locked, data, today, resume, change]);
+  const { width, fontScale } = useWindowDimensions();
   const preferences = data?.prefs ?? defaults;
   const t = palette(
     preferences,
     preferences.theme === 'Dark' || (preferences.theme === 'System' && scheme === 'dark'),
+    width,
+    fontScale,
   );
   if (!data && !failed) return null;
   if (!data || locked)
@@ -454,6 +548,7 @@ function LedgerWorkspace() {
           justifyContent: 'center',
         }}
       >
+        <StatusBar barStyle={t.dark ? 'light-content' : 'dark-content'} />
         {failed ? (
           <Text accessibilityRole="alert" style={{ color: t.text }}>
             Unable to read the ledger. Your data was not reset.
@@ -482,7 +577,7 @@ function LedgerWorkspace() {
       </View>
     );
   const app: App = {
-    d: data,
+    d: hiding ? { ...data, prefs: { ...data.prefs, hidden: true } } : data,
     t,
     today,
     busy,
@@ -490,16 +585,22 @@ function LedgerWorkspace() {
     go,
     edit,
     change,
+    saved: () => signal((n) => n + 1),
     prefs: (patch) => {
+      if (patch.hidden) setHiding(true);
       void change((x) => {
         Object.assign(x.prefs, patch);
         if (patch.auto) postDue(x, today);
+      }).finally(() => {
+        if (patch.hidden) setHiding(false);
       });
     },
   };
   return (
     <Context.Provider value={app}>
-      <Frame page={page} account={account} back={back} />
+      <SaveContext.Provider value={saved}>
+        <Frame page={page} account={account} back={back} />
+      </SaveContext.Provider>
       {editor && <Sheet key={editor.table + editor.id} editor={editor} />}
       <DialogHost t={t} motion={motion} />
     </Context.Provider>

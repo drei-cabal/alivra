@@ -3,6 +3,8 @@ import { FlatList, KeyboardAvoidingView, Modal, ScrollView, View } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { availableFunds, combinedReserves, deleteCategory } from '../ledger/balances';
 import { useConfirm } from './dialogs';
+import { accountMasked } from './library';
+import { DateField } from './dateField';
 import { historyRows } from '../ledger/history';
 import { reservations } from '../ledger/savings';
 import { Entry } from '../ledger/model';
@@ -26,7 +28,17 @@ import {
   useApp,
 } from './ui';
 
-export function Activity({ row: e }: { row: Entry }) {
+export function Activity({
+  row: e,
+  grouped,
+  account,
+  hidden,
+}: {
+  row: Entry;
+  grouped?: boolean;
+  account?: number;
+  hidden?: boolean;
+}) {
   const { d, t, edit } = useApp();
   const a = d.accounts.find((x) => x.id === e.account_id);
   const cat = d.categories.find((x) => x.id === e.category_id);
@@ -35,7 +47,13 @@ export function Activity({ row: e }: { row: Entry }) {
   const title = loan?.provider
     ? loan.name
     : e.note || cat?.name || loan?.name || e.kind.charAt(0).toUpperCase() + e.kind.slice(1);
-  const amount = e.kind === 'purchase' ? -e.centavos : e.account_id === null ? e.centavos : delta(e);
+  const privateAmount =
+    hidden ??
+    (d.prefs.hidden ||
+      [e.account_id, e.destination_id].some((id) => id !== null && accountMasked(d.prefs, id)));
+  const movement = delta(e, account);
+  const amount = movement || e.centavos;
+  const direction = movement > 0 ? 'In' : movement < 0 ? 'Out' : null;
   return (
     <Line
       icon={cat?.icon ?? (dest ? 'swap-horizontal' : loan ? 'hand-coin' : (a?.icon ?? 'wallet'))}
@@ -46,7 +64,9 @@ export function Activity({ row: e }: { row: Entry }) {
           ? 'PayLater · ' + loan?.provider + ' · No cash movement'
           : (a?.name ?? 'External · No cash movement')) + (dest ? ' → ' + dest.name : ''),
         loan?.provider && e.kind === 'repay' ? 'PayLater payment' : e.kind,
-        e.day,
+        direction,
+        cat && cat.name !== title ? cat.name : null,
+        grouped ? null : e.day,
         e.tags,
       ]
         .filter(Boolean)
@@ -57,7 +77,7 @@ export function Activity({ row: e }: { row: Entry }) {
           : edit({ table: 'ledger', id: e.id })
       }
     >
-      <Money value={dest ? e.centavos : amount} color={e.account_id && amount > 0 ? t.good : t.text} />
+      <Money hidden={privateAmount} value={amount} color={e.kind === 'income' ? t.good : t.text} />
     </Line>
   );
 }
@@ -81,51 +101,99 @@ export function History({ account }: { account?: number }) {
     (start && !validDay(start)) || (end && !validDay(end)) || (start && end && end < start),
   );
   const activeAccount = d.accounts.find((a) => a.id === +filter);
-  const receipts = new Map(d.carts.filter((c) => c.ledger_id).map((c) => [c.ledger_id, c.id]));
-  const rows = historyRows(d)
-    .filter((e) => {
-      if (
-        (kind && e.kind !== kind) ||
-        (filter && e.account_id !== +filter && e.destination_id !== +filter) ||
-        (category && e.category_id !== +category) ||
-        (start && start > e.day) ||
-        (end && end < e.day)
-      )
-        return false;
-      if (!q.trim()) return true;
-      return [
-        e.day,
-        e.kind,
-        e.note,
-        e.tags,
-        e.kind === 'expense' && receipts.has(e.id)
-          ? d.items
-              .filter((i) => i.cart_id === receipts.get(e.id))
-              .map((i) => i.name)
-              .join(' ')
-          : '',
-        d.categories.find((c) => c.id === e.category_id)?.name,
-        d.accounts.find((a) => a.id === e.account_id)?.name,
-        d.accounts.find((a) => a.id === e.destination_id)?.name,
-        d.debts.find((x) => x.id === e.debt_id)?.name,
-        d.debts.find((x) => x.id === e.debt_id)?.provider,
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(q.trim().toLowerCase());
-    })
-    .sort((a, b) =>
-      sort === 'Largest'
-        ? Math.abs(b.centavos) - Math.abs(a.centavos)
-        : (b.day.localeCompare(a.day) || b.id - a.id) * (sort === 'Newest' ? 1 : -1),
-    );
+  const hiddenIds = React.useMemo(
+    () => new Set(d.accounts.filter((a) => accountMasked(d.prefs, a.id)).map((a) => a.id)),
+    [d.accounts, d.prefs],
+  );
+  const narrow = t.width / t.fontScale < 340;
+  const newEntry = () =>
+    edit({ table: 'ledger', account: activeAccount?.archived ? undefined : activeAccount?.id });
+  const filters = [
+    kind,
+    category && d.categories.find((c) => c.id === +category)?.name,
+    start && 'From ' + start,
+    end && 'To ' + end,
+    sort !== 'Newest' && sort,
+  ].filter(Boolean);
+  function reset() {
+    setFilter('');
+    setKind('');
+    setCategory('');
+    from('');
+    to('');
+    setSort('Newest');
+    search('');
+  }
+  const rows = React.useMemo(() => {
+    const term = q.trim().toLowerCase();
+    const receipts = new Map(d.carts.filter((c) => c.ledger_id).map((c) => [c.ledger_id, c.id]));
+    return historyRows(d)
+      .filter((e) => {
+        if (
+          (kind && e.kind !== kind) ||
+          (filter && e.account_id !== +filter && e.destination_id !== +filter) ||
+          (category && e.category_id !== +category) ||
+          (start && start > e.day) ||
+          (end && end < e.day)
+        )
+          return false;
+        if (!term) return true;
+        return [
+          e.day,
+          e.kind,
+          e.note,
+          e.tags,
+          e.kind === 'expense' && receipts.has(e.id)
+            ? d.items
+                .filter((i) => i.cart_id === receipts.get(e.id))
+                .map((i) => i.name)
+                .join(' ')
+            : '',
+          d.categories.find((c) => c.id === e.category_id)?.name,
+          d.accounts.find((a) => a.id === e.account_id)?.name,
+          d.accounts.find((a) => a.id === e.destination_id)?.name,
+          d.debts.find((x) => x.id === e.debt_id)?.name,
+          d.debts.find((x) => x.id === e.debt_id)?.provider,
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(term);
+      })
+      .sort((a, b) =>
+        sort === 'Largest'
+          ? Math.abs(b.centavos) - Math.abs(a.centavos)
+          : (b.day.localeCompare(a.day) || b.id - a.id) * (sort === 'Newest' ? 1 : -1),
+      );
+  }, [d, q, kind, filter, category, start, end, sort]);
   return (
     <>
-      <Field title="Search" value={q} set={search} placeholder="Note, category, tag or account" />
-      <View style={[s.between, { flexWrap: 'wrap' }]}>
-        <Action title="Filters & sort" icon="tune" onPress={() => toggle(true)} />
-        <Action title="New entry" primary icon="plus" onPress={() => edit({ table: 'ledger', account })} />
-      </View>
+      {narrow ? (
+        <View testID="history-toolbar" style={s.row}>
+          <Field inline title="Search" placeholder="Search" value={q} set={search} />
+          <Tap
+            label="Filters & sort"
+            style={{ width: 48, alignItems: 'center', backgroundColor: t.tint, borderRadius: 12 }}
+            onPress={() => toggle(true)}
+          >
+            <SymbolIcon name="tune" />
+          </Tap>
+          <Tap
+            label="New entry"
+            style={{ width: 48, alignItems: 'center', backgroundColor: t.accent, borderRadius: 12 }}
+            onPress={newEntry}
+          >
+            <SymbolIcon name="plus" color={t.on} />
+          </Tap>
+        </View>
+      ) : (
+        <>
+          <Field title="Search" value={q} set={search} placeholder="Note, category, tag or account" />
+          <View style={[s.between, { flexWrap: 'wrap' }]}>
+            <Action title="Filters & sort" icon="tune" onPress={() => toggle(true)} />
+            <Action title="New entry" primary icon="plus" onPress={newEntry} />
+          </View>
+        </>
+      )}
       {show && (
         <Modal
           visible
@@ -153,6 +221,7 @@ export function History({ account }: { account?: number }) {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ paddingHorizontal: 17, paddingBottom: inset.bottom + 20, gap: t.gap }}
             >
+              <Action title="Reset filters" onPress={reset} />
               <Choices title="Account" value={filter} set={setFilter} options={accountOptions(d.accounts)} />
               <Choices
                 title="Type"
@@ -188,8 +257,8 @@ export function History({ account }: { account?: number }) {
                 set={setSort}
                 options={options(['Newest', 'Oldest', 'Largest'])}
               />
-              <Field title="From" value={start} set={from} placeholder="YYYY-MM-DD" />
-              <Field title="Through" value={end} set={to} placeholder="YYYY-MM-DD" />
+              <DateField title="From" value={start} set={from} />
+              <DateField title="Through" value={end} set={to} />
               {badDates && <Label color={t.bad}>Check the filter dates.</Label>}
             </ScrollView>
           </KeyboardAvoidingView>
@@ -199,59 +268,86 @@ export function History({ account }: { account?: number }) {
         <Label color={t.bad}>Check the filter dates.</Label>
       ) : (
         <Card style={{ flex: 1, paddingVertical: t.gap / 2, gap: t.gap / 2 }}>
-          <Label muted>
-            {rows.length} {rows.length === 1 ? 'record' : 'records'}
-            {activeAccount ? ' · ' + activeAccount.name : ''}
-          </Label>
+          <View style={s.row}>
+            <Label muted lines={2} style={s.grow}>
+              {rows.length} {rows.length === 1 ? 'record' : 'records'}
+              {activeAccount ? ' · ' + activeAccount.name : ''}
+            </Label>
+            {!!filters.length && (
+              <Label size={13} color={t.accent} style={{ maxWidth: '50%' }}>
+                {sort} · {filters.length} active
+              </Label>
+            )}
+          </View>
           <FlatList
             ref={list}
             testID="history-records"
             style={{ flex: 1 }}
+            initialNumToRender={8}
+            maxToRenderPerBatch={5}
+            windowSize={9}
             data={rows}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             keyExtractor={(e) => e.kind + '/' + e.id}
             ItemSeparatorComponent={() => <View style={{ height: 1, backgroundColor: t.line }} />}
-            renderItem={({ item: e }) => (
-              <View style={{ paddingVertical: t.gap / 2 }}>
-                {e.kind === 'correction' ? (
-                  <Line icon="history" title={e.label} sub={e.day + ' · Activity only'}>
-                    {e.centavos !== 0 && (
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Money value={e.centavos} />
-                        {e.updated !== null && e.updated !== e.centavos && (
-                          <>
-                            <Label muted>Changed to</Label>
-                            <Money value={e.updated} />
-                          </>
-                        )}
-                      </View>
-                    )}
-                  </Line>
-                ) : e.kind === 'savings' ? (
-                  <Line
-                    icon="piggy-bank"
-                    title={e.label}
-                    sub={[
-                      e.day,
-                      d.accounts.find((a) => a.id === e.account_id)?.name,
-                      e.account_id ? 'Reserve only' : 'Target · Activity only',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    onPress={
-                      e.id < 0 && 'locked' in e && !e.locked
-                        ? () => edit({ table: 'allocations', id: -e.id })
-                        : undefined
-                    }
-                  >
-                    <Money value={e.centavos} />
-                  </Line>
-                ) : (
-                  <Activity row={e} />
-                )}
-              </View>
-            )}
+            ListEmptyComponent={<Label muted>No matching records</Label>}
+            renderItem={({ item: e, index }) => {
+              const masked =
+                d.prefs.hidden || hiddenIds.has(e.account_id ?? 0) || hiddenIds.has(e.destination_id ?? 0);
+              return (
+                <View style={{ paddingVertical: t.gap / 2 }}>
+                  {sort !== 'Largest' && rows[index - 1]?.day !== e.day && (
+                    <View style={{ paddingVertical: 8 }}>
+                      <Label header bold color={t.accent} size={13}>
+                        {e.day}
+                      </Label>
+                    </View>
+                  )}
+                  {e.kind === 'correction' ? (
+                    <Line
+                      icon="history"
+                      title={e.label}
+                      sub={sort === 'Largest' ? e.day + ' · Activity only' : 'Activity only'}
+                    >
+                      {e.centavos !== 0 && (
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Money hidden={masked} value={e.centavos} />
+                          {e.updated !== null && e.updated !== e.centavos && (
+                            <>
+                              <Label muted>Changed to</Label>
+                              {/* Corrections only store the original account. A replacement may be private. */}
+                              <Money hidden={masked || hiddenIds.size > 0} value={e.updated} />
+                            </>
+                          )}
+                        </View>
+                      )}
+                    </Line>
+                  ) : e.kind === 'savings' ? (
+                    <Line
+                      icon="piggy-bank"
+                      title={e.label}
+                      sub={[
+                        sort === 'Largest' ? e.day : null,
+                        d.accounts.find((a) => a.id === e.account_id)?.name,
+                        e.account_id ? 'Reserve only' : 'Target · Activity only',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      onPress={
+                        e.id < 0 && 'locked' in e && !e.locked
+                          ? () => edit({ table: 'allocations', id: -e.id })
+                          : undefined
+                      }
+                    >
+                      <Money hidden={masked} value={e.centavos} />
+                    </Line>
+                  ) : (
+                    <Activity row={e} grouped={sort !== 'Largest'} account={+filter} hidden={masked} />
+                  )}
+                </View>
+              );
+            }}
           />
         </Card>
       )}
@@ -310,7 +406,7 @@ export function Categories() {
                 <Tap
                   key={step}
                   label={step < 0 ? 'Move up' : 'Move down'}
-                  style={{ width: 46, alignItems: 'center' }}
+                  style={{ width: 48, alignItems: 'center' }}
                   onPress={() => reorder(a.id, step)}
                 >
                   <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
@@ -341,6 +437,9 @@ export function Analytics() {
   const [account, set] = useState(''),
     [from, start] = useState(range('month', today)[0]),
     [to, end] = useState(today);
+  const masked =
+    d.prefs.hidden ||
+    (account ? accountMasked(d.prefs, +account) : d.accounts.some((a) => accountMasked(d.prefs, a.id)));
   const held = reservations(d, to);
   const reserved = account ? (held.get(+account) ?? 0) : combinedReserves(held.values());
   const r = report(d, from, to, Number(account));
@@ -349,36 +448,41 @@ export function Analytics() {
     <>
       <Card>
         <Choices title="Account" options={accountOptions(d.accounts)} value={account} set={set} />
-        <Field title="From" value={from} set={start} />
-        <Field title="Through" value={to} set={end} />
+        <DateField title="From" value={from} set={start} />
+        <DateField title="Through" value={to} set={end} />
       </Card>
       {!validDay(from) || !validDay(to) || from > to ? (
         <Label color={t.bad}>Check the date range.</Label>
       ) : (
         <>
           <Card tinted>
+            <Heading title="Period summary" />
+            {masked && <Label muted>Amounts hidden by your visibility settings.</Label>}
+            <Label muted>
+              {from} – {to}
+            </Label>
             <Label muted>
               {account ? 'Balance' : 'All accounts including deleted'} at {to}
             </Label>
-            <Money value={balance(d, to, Number(account))} size={28} />
+            <Money hidden={masked} value={balance(d, to, Number(account))} size={28} />
             {reserved !== 0 && (
               <>
                 <Line title="Reserved for goals">
-                  <Money value={reserved} />
+                  <Money hidden={masked} value={reserved} />
                 </Line>
                 <Line title="Available">
-                  <Money value={availableFunds(balance(d, to, Number(account)), reserved)} />
+                  <Money hidden={masked} value={availableFunds(balance(d, to, Number(account)), reserved)} />
                 </Line>
               </>
             )}
             <Line title="Income">
-              <Money color={t.good} value={r.income} />
+              <Money hidden={masked} color={t.good} value={r.income} />
             </Line>
             <Line title="Spending">
-              <Money value={r.expense} />
+              <Money hidden={masked} value={r.expense} />
             </Line>
             <Line title="Income less spending">
-              <Money value={r.net} />
+              <Money hidden={masked} value={r.net} />
             </Line>
           </Card>
           <Card>
@@ -387,9 +491,9 @@ export function Analytics() {
             {r.groups.map(([id, n]) => (
               <View key={String(id)} style={{ gap: 7 }}>
                 <Line title={d.categories.find((x) => x.id === id)?.name ?? 'Uncategorized'}>
-                  <Money value={n} />
+                  <Money hidden={masked} value={n} />
                 </Line>
-                <Meter value={n} max={r.expense} />
+                {!masked && <Meter value={n} max={r.expense} />}
               </View>
             ))}
           </Card>
@@ -399,19 +503,21 @@ export function Analytics() {
             {r.trend.map(([month, n]) => (
               <View key={month} style={{ gap: 7 }}>
                 <Line title={month}>
-                  <Money value={n} color={n < 0 ? t.bad : t.good} />
+                  <Money hidden={masked} value={n} color={n < 0 ? t.bad : t.good} />
                 </Line>
-                <View style={{ height: 9, backgroundColor: t.line, borderRadius: 6 }}>
-                  <View
-                    style={{
-                      marginLeft: ((n < 0 ? 50 - (50 * Math.abs(n)) / peak : 50) + '%') as `${number}%`,
-                      width: ((50 * Math.abs(n)) / peak + '%') as `${number}%`,
-                      height: 9,
-                      borderRadius: 6,
-                      backgroundColor: n < 0 ? t.bad : t.good,
-                    }}
-                  />
-                </View>
+                {!masked && (
+                  <View style={{ height: 9, backgroundColor: t.line, borderRadius: 6 }}>
+                    <View
+                      style={{
+                        marginLeft: ((n < 0 ? 50 - (50 * Math.abs(n)) / peak : 50) + '%') as `${number}%`,
+                        width: ((50 * Math.abs(n)) / peak + '%') as `${number}%`,
+                        height: 9,
+                        borderRadius: 6,
+                        backgroundColor: n < 0 ? t.bad : t.good,
+                      }}
+                    />
+                  </View>
+                )}
               </View>
             ))}
           </Card>

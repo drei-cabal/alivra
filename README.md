@@ -1,6 +1,6 @@
 # Alivra
 
-An offline Android budget tracker for Philippine pesos. Start with an empty ledger, add an account and enter its opening balance. Use **New transaction** to record activity. No account registration or server is required.
+An offline Android budget tracker for Philippine pesos. Start with an empty ledger, add an account and enter its opening balance. Use **New entry** to record activity. No account registration or server is required.
 
 ## What you can track
 
@@ -16,7 +16,14 @@ Open **Releases** and select a version. Download the signed APK and its checksum
 
 To update, save a private backup under **More → Data → Save backup** and install the newer signed APK over the existing app. Uninstalling can erase your records. Restoring a full backup replaces the current ledger. Check the preview before confirming.
 
-## What's new in 1.3.1
+## What's new in 1.4.0
+
+- Overview separates included balances, available funds and obligations. Account categories remember individual masking choices, and search explains which amounts are hidden.
+- History keeps search, filters, sorting and New entry within reach on narrow screens. New entries follow the active account filter.
+- Plans groups related tools. Open a paid shopping receipt to correct its expense. Checkout explains missing selections.
+- Date selection, same-day previews and confirmation before discarding edits make entry easier. The lock screen uses theme-aware status icons.
+
+## Earlier changes in 1.3.1
 
 - **Shopping** asks for confirmation before deleting an unfinished session and its items. Discarding a draft leaves account balances and History intact.
 - **History** keeps Search, Filters & sort, New Entry, and the record count in view while transactions scroll.

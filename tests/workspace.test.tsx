@@ -133,6 +133,7 @@ it('creates a cash account, records an expense and persists appearance on restar
     expect((await load(mockDb)).ledger).toHaveLength(2);
     await fireEvent.press(screen.getByRole('button', { name: 'OK' }));
     await fireEvent.press(screen.getByLabelText('Close'));
+    await tap('Discard');
     await fireEvent.press(screen.getByLabelText('Plans'));
     await tap('Loans · 0');
     await tap('New loan');
@@ -248,10 +249,11 @@ it('creates a cash account, records an expense and persists appearance on restar
     await tap('Daily');
     expect(screen.getByText('Pocket')).toBeTruthy();
     await press('Hide account balances');
-    await waitFor(async () => expect((await load(mockDb)).prefs.accountsHidden).toBe(true));
+    await waitFor(async () => expect((await load(mockDb)).prefs.libraryMasks?.['1']).toBe(true));
     expect((await load(mockDb)).prefs.hidden).toBe(false);
     const dialogAction = async (name: string) =>
       fireEvent.press(within(await screen.findByTestId('alivra-dialog')).getByRole('button', { name }));
+    await press('Actions for Pocket');
     await tap('Delete');
     expect(await screen.findByText('Are you sure you want to delete this account?')).toBeTruthy();
     await dialogAction('Cancel');
@@ -265,6 +267,7 @@ it('creates a cash account, records an expense and persists appearance on restar
     await press('Back');
     await tap('Uncategorized');
     expect(screen.getByText('Pocket')).toBeTruthy();
+    await press('Actions for Pocket');
     await tap('Delete');
     await dialogAction('Delete');
     await waitFor(() => expect(screen.queryByText('Pocket')).toBeNull());
@@ -275,3 +278,23 @@ it('creates a cash account, records an expense and persists appearance on restar
     sqlite.close();
   }
 }, 45000);
+
+it('masks immediately across Home widgets during a pending write and reports rollback', async () => {
+  let rejectWrite!: (error: Error) => void;
+  const pending = new Promise<void>((_, reject) => {
+    rejectWrite = reject;
+  });
+  mockDb = {
+    getAllAsync: async () => [],
+    getFirstAsync: async () => ({ value: JSON.stringify(defaults) }),
+    withTransactionAsync: () => pending,
+  } as unknown as SQLiteDatabase;
+  await render(<Workspace />);
+  expect((await screen.findAllByText('₱0.00')).length).toBeGreaterThan(1);
+  await fireEvent.press(screen.getByLabelText('Hide amounts'));
+  expect(screen.queryByText(/₱/)).toBeNull();
+  rejectWrite(Error('Test write failed'));
+  expect(await screen.findByText('Could not save')).toBeTruthy();
+  await fireEvent.press(screen.getByText('OK'));
+  expect(screen.getByLabelText('Hide amounts')).toBeTruthy();
+});

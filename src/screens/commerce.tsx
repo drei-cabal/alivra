@@ -16,9 +16,12 @@ import {
   startCart,
   undoItem,
 } from '../ledger/commerce';
-import { Data, requireThat } from '../ledger/model';
+import { Data } from '../ledger/model';
 import { decimal, parseAmount } from '../ledger/money';
 import { validDay } from '../ledger/calendar';
+import { availableFunds, position } from '../ledger/balances';
+import { accountMasked } from './library';
+import { DateField, useGuardedClose } from './dateField';
 import { Activity } from './activity';
 import { useConfirm } from './dialogs';
 import { DividedList } from './planRows';
@@ -27,26 +30,92 @@ import { Action, Card, Choices, Field, Heading, Label, Line, Money, s, useApp } 
 type FormProps = { close: () => void };
 type Item = Data['items'][number];
 
-function Form({ title, close, children }: React.PropsWithChildren<FormProps & { title: string }>) {
+function Form({
+  title,
+  close,
+  children,
+  dirty,
+  action,
+  error,
+}: React.PropsWithChildren<
+  FormProps & {
+    title: string;
+    dirty: boolean;
+    action: React.ReactNode;
+    error?: string;
+  }
+>) {
+  const requestClose = useGuardedClose(dirty, close);
   const { t, motion } = useApp();
   const inset = useSafeAreaInsets();
   return (
-    <Modal visible animationType={motion ? 'slide' : 'none'} onRequestClose={close} statusBarTranslucent>
+    <Modal
+      visible
+      animationType={motion ? 'fade' : 'none'}
+      onRequestClose={requestClose}
+      statusBarTranslucent
+    >
       <KeyboardAvoidingView
         behavior="height"
         style={{ flex: 1, backgroundColor: t.page, paddingTop: inset.top }}
       >
         <View style={{ paddingHorizontal: 20 }}>
-          <Heading title={title} action="Cancel" onPress={close} />
+          <Heading title={title} action="Cancel" onPress={requestClose} />
         </View>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ padding: 20, gap: 18, paddingBottom: inset.bottom + 20 }}
-        >
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: t.gap }}>
           {children}
         </ScrollView>
+        <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: inset.bottom + 8 }}>
+          {!!error && (
+            <View accessibilityLiveRegion="polite">
+              <Label color={t.bad}>{error}</Label>
+            </View>
+          )}
+          {action}
+        </View>
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+function amountError(text: string) {
+  try {
+    parseAmount(text);
+    return '';
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+function PaymentPreview({ account, amount, total }: { account: number; amount?: string; total: number }) {
+  const { d, today, t } = useApp();
+  let debit = total;
+  if (amount !== undefined) {
+    if (!amount) return null;
+    try {
+      debit = parseAmount(amount);
+    } catch (error) {
+      return <Label color={t.bad}>{(error as Error).message}</Label>;
+    }
+    if (debit > total) return <Label color={t.bad}>Payment exceeds the outstanding balance.</Label>;
+  }
+  if (!account || d.prefs.hidden || accountMasked(d.prefs, account)) return null;
+  const { cash, reserved } = position(d, today);
+  const funds = availableFunds(cash.get(account) ?? 0, reserved.get(account) ?? 0);
+  return (
+    <Card tinted>
+      <Line title="Available today">
+        <Money value={funds} />
+      </Line>
+      {funds !== null &&
+        (funds < debit ? (
+          <Label color={t.bad}>Insufficient available balance.</Label>
+        ) : (
+          <Line title="After payment">
+            <Money value={funds - debit} />
+          </Line>
+        ))}
+    </Card>
   );
 }
 
@@ -56,7 +125,7 @@ function PaymentForm({
   total,
   close,
 }: FormProps & { total: number } & ({ parcel: Parcel; cart?: never } | { cart: number; parcel?: never })) {
-  const { d, busy, change, today } = useApp();
+  const { d, busy, change, today, saved } = useApp();
   const [account, setAccount] = useState('');
   const [category, setCategory] = useState('');
   const [amount, setAmount] = useState('');
@@ -64,6 +133,8 @@ function PaymentForm({
   const categories = d.categories
     .filter((c) => !c.archived && c.type === 'expense')
     .sort((a, b) => a.position - b.position);
+  const missing = [!account && 'a source account', !category && 'an expense category'].filter(Boolean);
+  const showHint = !parcel && accounts.length > 0 && categories.length > 0 && missing.length > 0;
   async function submit() {
     const ok = await change((draft) => {
       if (parcel) {
@@ -80,10 +151,34 @@ function PaymentForm({
         checkout(draft, cart, +account, +category, today, total);
       }
     });
-    if (ok) close();
+    if (ok) {
+      close();
+      saved?.();
+    }
   }
   return (
-    <Form title={parcel ? 'Record payment' : 'Checkout'} close={close}>
+    <Form
+      title={parcel ? 'Record payment' : 'Checkout'}
+      close={close}
+      dirty={!!(account || category || amount)}
+      action={
+        <View style={{ gap: 8 }}>
+          {showHint && (
+            <View accessibilityLiveRegion="polite">
+              <Label muted size={13}>
+                Choose {missing.join(' and ')}.
+              </Label>
+            </View>
+          )}
+          <Action
+            primary
+            title={parcel ? 'Save payment' : 'Record expense'}
+            onPress={submit}
+            disabled={busy || !account || (parcel ? !amount.trim() : !category)}
+          />
+        </View>
+      }
+    >
       <Line title={parcel ? 'Balance after scheduled payments' : 'Shopping total'} sub={today}>
         <Money value={total} />
       </Line>
@@ -98,6 +193,7 @@ function PaymentForm({
       ) : (
         <Label muted>Create a source account in Accounts first.</Label>
       )}
+      <PaymentPreview account={+account} amount={parcel ? amount : undefined} total={total} />
       {parcel?.debt_id ? (
         <Label muted>This reduces PayLater debt. The purchase already counts as spending.</Label>
       ) : categories.length || parcel ? (
@@ -113,24 +209,20 @@ function PaymentForm({
       ) : (
         <Label muted>Add an expense category under More first.</Label>
       )}
-      <Action
-        primary
-        title={parcel ? 'Save payment' : 'Record expense'}
-        onPress={submit}
-        disabled={busy || !account || (parcel ? !amount.trim() : !category)}
-      />
     </Form>
   );
 }
 
 function ParcelForm({ parcel, close }: FormProps & { parcel?: Parcel }) {
-  const { d, change, busy, go } = useApp();
+  const { d, change, busy, go, saved } = useApp();
   const [name, setName] = useState(parcel?.name ?? '');
   const [platform, setPlatform] = useState(parcel?.platform ?? '');
   const [expected, setExpected] = useState(parcel?.expected ?? '');
-  const [amount, setAmount] = useState(parcel && !d.prefs.hidden ? decimal(parcel.centavos) : '');
+  const initialAmount = parcel && !d.prefs.hidden ? decimal(parcel.centavos) : '';
+  const [amount, setAmount] = useState(initialAmount);
   const [status, setStatus] = useState<Parcel['status']>(parcel?.status ?? 'Ordered');
-  const [method, setMethod] = useState(parcel?.prepaid ? 'paid' : parcel?.debt_id ? 'linked' : 'direct');
+  const initialMethod = parcel?.prepaid ? 'paid' : parcel?.debt_id ? 'linked' : 'direct';
+  const [method, setMethod] = useState(initialMethod);
   const [debt, setDebt] = useState(String(parcel?.debt_id ?? ''));
   const choices = d.debts.filter(
     (x) => x.provider && !d.parcels.some((p) => p.id !== parcel?.id && p.debt_id === x.id),
@@ -138,11 +230,17 @@ function ParcelForm({ parcel, close }: FormProps & { parcel?: Parcel }) {
   const purchase = d.ledger.find((e) => e.kind === 'purchase' && e.debt_id === +debt);
   const fixed = !!parcel && (!!parcel.prepaid || parcelPayments(d, parcel).length > 0);
   const linked = method === 'linked';
+  const [attempted, setAttempted] = useState(false);
+  const invalid =
+    (!linked && !fixed && !(parcel && d.prefs.hidden && !amount) && amountError(amount)) ||
+    (!name.trim() && 'Enter the product name.') ||
+    (!platform.trim() && 'Enter the platform.') ||
+    (!validDay(expected) && 'Choose an expected delivery date.') ||
+    '';
   async function submit() {
+    if (invalid) return setAttempted(true);
     let id = 0;
     const ok = await change((draft) => {
-      requireThat(name.trim() && platform.trim(), 'Enter the product and platform.');
-      requireThat(validDay(expected), 'Enter the expected delivery date as YYYY-MM-DD.');
       id = saveParcel(
         draft,
         {
@@ -163,20 +261,28 @@ function ParcelForm({ parcel, close }: FormProps & { parcel?: Parcel }) {
     });
     if (ok) {
       close();
+      saved?.();
       if (!parcel) go('Parcel', id);
     }
   }
   return (
-    <Form title={parcel ? 'Edit parcel' : 'New parcel'} close={close}>
-      <Field title="Product name" value={name} set={setName} />
-      <Field title="Platform" value={platform} set={setPlatform} placeholder="Online store" />
-      <Field title="Expected delivery" value={expected} set={setExpected} placeholder="YYYY-MM-DD" />
-      <Choices
-        title="Delivery status"
-        value={status}
-        set={(x) => setStatus(x as Parcel['status'])}
-        options={['Ordered', 'Shipped', 'Out for delivery', 'Delivered'].map((x) => [x, x])}
-      />
+    <Form
+      title={parcel ? 'Edit parcel' : 'New parcel'}
+      error={attempted ? invalid : ''}
+      close={close}
+      dirty={
+        name !== (parcel?.name ?? '') ||
+        platform !== (parcel?.platform ?? '') ||
+        expected !== (parcel?.expected ?? '') ||
+        status !== (parcel?.status ?? 'Ordered') ||
+        amount !== initialAmount ||
+        method !== initialMethod ||
+        debt !== String(parcel?.debt_id ?? '')
+      }
+      action={
+        <Action primary title="Save parcel" onPress={submit} disabled={busy || (linked && !purchase)} />
+      }
+    >
       {!fixed && (
         <Choices
           title="Payment method"
@@ -220,10 +326,19 @@ function ParcelForm({ parcel, close }: FormProps & { parcel?: Parcel }) {
           placeholder={parcel && d.prefs.hidden ? 'Leave blank to keep amount' : '0.00'}
         />
       )}
+      <Field title="Product name" value={name} set={setName} />
+      <Field title="Platform" value={platform} set={setPlatform} placeholder="Online store" />
+      <DateField title="Expected delivery" value={expected} set={setExpected} />
+      <Choices
+        title="Delivery status"
+        value={status}
+        set={(x) => setStatus(x as Parcel['status'])}
+        options={['Ordered', 'Shipped', 'Out for delivery', 'Delivered'].map((x) => [x, x])}
+      />
       {!!parcel?.debt_id && (!linked || +debt !== parcel.debt_id) && (
         <Label bold>
-          Unlinking leaves the original PayLater purchase in your spending. Only pay directly if this
-          parcel is a different purchase.
+          Unlinking leaves the original PayLater purchase in your spending. Only pay directly if this parcel
+          is a different purchase.
         </Label>
       )}
       <Label muted>
@@ -233,7 +348,6 @@ function ParcelForm({ parcel, close }: FormProps & { parcel?: Parcel }) {
             ? 'For payments already recorded elsewhere. This will never deduct money.'
             : 'Track this order now. Only recorded payments affect your account.'}
       </Label>
-      <Action primary title="Save parcel" onPress={submit} disabled={busy || (linked && !purchase)} />
     </Form>
   );
 }
@@ -278,14 +392,22 @@ export function Parcels() {
         {rows.map((p) => {
           const { remaining, status } = paymentState(d, p, today);
           const reminder = deliveryReminder(p, today);
-          const eta =
-            p.status === 'Delivered' ? '' : reminder && reminder !== p.status ? reminder : p.expected;
+          const eta = p.status === 'Delivered' ? '' : p.expected;
           return (
             <Line
               key={p.id}
               title={p.name}
               onPress={() => go('Parcel', p.id)}
-              sub={[p.platform, p.status, eta, status].filter(Boolean).join(' · ')}
+              sub={[
+                p.platform,
+                p.status,
+                reminder !== p.status && reminder,
+                eta,
+                p.debt_id && 'PayLater',
+                status,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             >
               <Money value={remaining} />
             </Line>
@@ -357,6 +479,7 @@ export function Shopping() {
       go('Cart', id);
   }
   const carts = [...d.carts].reverse();
+  const expenses = new Map(d.ledger.filter((e) => e.kind === 'expense').map((e) => [e.id, e]));
   return (
     <>
       <Action primary title="Start Shopping" icon="cart-outline" disabled={busy} onPress={start} />
@@ -372,14 +495,19 @@ export function Shopping() {
             <Heading title={paid ? 'Checked out' : 'In progress'} />
             {group.map((c) => {
               const names = d.items.filter((x) => x.cart_id === c.id && !x.removed).map((x) => x.name);
+              const expense = c.ledger_id ? expenses.get(c.ledger_id) : undefined;
+              const account = expense?.account_id;
               return (
                 <Line
                   key={c.id}
                   title={names.slice(0, 2).join(', ') || 'Empty cart'}
-                  sub={'Cart #' + c.id + ' · ' + c.day}
+                  sub={'Cart #' + c.id + ' · ' + (expense?.day ?? c.day)}
                   onPress={() => go('Cart', c.id)}
                 >
-                  <Money value={cartTotal(d, c.id)} />
+                  <Money
+                    value={cartTotal(d, c.id)}
+                    hidden={d.prefs.hidden || (!!account && accountMasked(d.prefs, account))}
+                  />
                 </Line>
               );
             })}
@@ -391,26 +519,39 @@ export function Shopping() {
 }
 
 function ItemForm({ cart, item, close }: FormProps & { cart: number; item?: Item }) {
-  const { change, busy, d } = useApp();
+  const { change, busy, d, saved } = useApp();
   const [name, setName] = useState(item?.name ?? '');
   const [quantity, setQuantity] = useState(String(item?.quantity ?? 1));
-  const [price, setPrice] = useState(item && !d.prefs.hidden ? decimal(item.centavos) : '');
+  const initialPrice = item && !d.prefs.hidden ? decimal(item.centavos) : '';
+  const [price, setPrice] = useState(initialPrice);
+  const [attempted, setAttempted] = useState(false);
+  const invalid =
+    (!(item && d.prefs.hidden && !price) && amountError(price)) ||
+    (!name.trim() && 'Enter the item name.') ||
+    ((!/^\d+$/.test(quantity) || +quantity <= 0 || !Number.isSafeInteger(+quantity)) &&
+      'Enter a positive whole quantity.') ||
+    '';
   async function submit() {
+    if (invalid) return setAttempted(true);
     const ok = await change((draft) => {
-      requireThat(name.trim(), 'Enter the item name.');
-      requireThat(
-        /^\d+$/.test(quantity) && +quantity > 0 && Number.isSafeInteger(+quantity),
-        'Enter a positive whole quantity.',
-      );
       const centavos = item && d.prefs.hidden && !price ? item.centavos : parseAmount(price);
       saveItem(draft, cart, { name: name.trim(), quantity: +quantity, centavos }, item?.id);
     });
-    if (ok) close();
+    if (ok) {
+      close();
+      saved?.();
+    }
   }
   return (
-    <Form title={item ? 'Edit item' : 'Add item'} close={close}>
-      <Field title="Item name" value={name} set={setName} />
-      <Field title="Quantity" value={quantity} set={setQuantity} number />
+    <Form
+      title={item ? 'Edit item' : 'Add item'}
+      error={attempted ? invalid : ''}
+      close={close}
+      dirty={
+        name !== (item?.name ?? '') || quantity !== String(item?.quantity ?? 1) || price !== initialPrice
+      }
+      action={<Action title="Save item" primary disabled={busy} onPress={submit} />}
+    >
       <Field
         title="Unit price · PHP"
         value={price}
@@ -418,7 +559,8 @@ function ItemForm({ cart, item, close }: FormProps & { cart: number; item?: Item
         number
         placeholder={item && d.prefs.hidden ? 'Leave blank to keep amount' : '0.00'}
       />
-      <Action title="Save item" primary disabled={busy} onPress={submit} />
+      <Field title="Item name" value={name} set={setName} />
+      <Field title="Quantity" value={quantity} set={setQuantity} number />
       {item && (
         <Action
           title="Remove item"
@@ -434,48 +576,54 @@ function ItemForm({ cart, item, close }: FormProps & { cart: number; item?: Item
 }
 
 export function Cart({ id }: { id: number }) {
-  const { d, change, busy, go } = useApp();
+  const { d, change, busy, go, edit } = useApp();
   const confirm = useConfirm();
-  const [form, setForm] = useState<'checkout' | 'add' | Item | null>(null);
+  const [form, setForm] = useState<Item | null>(null);
   const cart = d.carts.find((c) => c.id === id);
   if (!cart) return null;
   const items = d.items.filter((x) => x.cart_id === id);
   const active = items.filter((x) => !x.removed);
   const total = cartTotal(d, id);
   const paid = !!cart.ledger_id;
+  const expense = paid ? d.ledger.find((e) => e.id === cart.ledger_id) : undefined;
+  const hidden =
+    d.prefs.hidden || (!!expense && !!expense.account_id && accountMasked(d.prefs, expense.account_id));
   const close = () => setForm(null);
   return (
     <>
       <Card tinted>
-        <Line title={paid ? 'Checked out' : 'Running total'} sub={'Cart #' + id + ' · ' + cart.day}>
-          <Money value={total} size={20} />
+        <Line
+          title={paid ? 'Checked out' : 'Running total'}
+          sub={'Cart #' + id + ' · ' + (expense?.day ?? cart.day)}
+        >
+          <Money value={total} size={20} hidden={hidden} />
         </Line>
-        {!paid && (
-          <View style={s.wrap}>
-            <Action primary title="Add item" icon="plus" onPress={() => setForm('add')} />
-            {!!active.length && <Action title="Checkout" onPress={() => setForm('checkout')} />}
-          </View>
+        {!!expense && (
+          <>
+            <Action
+              title="Edit expense"
+              icon="pencil-outline"
+              disabled={busy}
+              onPress={() => edit({ table: 'ledger', id: expense.id })}
+            />
+            <Label muted size={13}>
+              To change items, delete the expense in the editor. This restores the recorded balance and
+              reopens the cart.
+            </Label>
+          </>
         )}
       </Card>
-      {!paid && items.some((x) => x.removed) && (
-        <Action
-          title="Undo removal"
-          disabled={busy}
-          icon="undo"
-          onPress={() => change((draft) => undoItem(draft, id))}
-        />
-      )}
       {!!active.length && (
         <DividedList>
           {active.map((x) => (
             <Line key={x.id} title={x.name} onPress={paid ? undefined : () => setForm(x)}>
-              <View style={{ alignItems: 'flex-end', maxWidth: '54%' }}>
-                <Money value={x.centavos * x.quantity} />
-                <View style={s.row}>
-                  <Label muted size={13}>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Money value={x.centavos * x.quantity} hidden={hidden} />
+                <View style={{ ...s.wrap, justifyContent: 'flex-end' }}>
+                  <Label muted size={13} style={{ flexShrink: 1 }}>
                     {x.quantity} ×
                   </Label>
-                  <Money value={x.centavos} size={13} />
+                  <Money value={x.centavos} size={13} hidden={hidden} />
                 </View>
               </View>
             </Line>
@@ -490,21 +638,53 @@ export function Cart({ id }: { id: number }) {
           danger
           disabled={busy}
           onPress={() =>
-            confirm(
-              'Delete shopping session?',
-              'This removes the session and all its items.',
-              async () => {
-                if (await change((draft) => deleteCart(draft, id))) go('Shopping');
-              },
-            )
+            confirm('Delete shopping session?', 'This removes the session and all its items.', async () => {
+              if (await change((draft) => deleteCart(draft, id))) go('Shopping');
+            })
           }
         />
       )}
-      {form === 'checkout' ? (
-        <PaymentForm cart={id} total={total} close={close} />
-      ) : (
-        form && <ItemForm cart={id} item={form === 'add' ? undefined : form} close={close} />
-      )}
+      {form && <ItemForm cart={id} item={form} close={close} />}
     </>
+  );
+}
+
+// Outside the scrolling receipt, so the next item and checkout stay reachable.
+export function CartFooter({ id }: { id: number }) {
+  const { d, busy, change, t } = useApp();
+  const [form, setForm] = useState<'add' | 'checkout' | null>(null);
+  const cart = d.carts.find((c) => c.id === id);
+  if (!cart || cart.ledger_id) return null;
+  const removed = d.items.find((x) => x.cart_id === id && x.removed);
+  const total = cartTotal(d, id);
+  const close = () => setForm(null);
+  return (
+    <View style={{ gap: 8, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: t.card }}>
+      {removed && (
+        <View style={s.wrap}>
+          <View accessibilityLiveRegion="polite" style={s.grow}>
+            <Label>Item removed</Label>
+          </View>
+          <Action
+            title="Undo removal"
+            disabled={busy}
+            icon="undo"
+            onPress={() => change((draft) => undoItem(draft, id))}
+          />
+        </View>
+      )}
+      <View style={[s.wrap, { justifyContent: 'space-between' }]}>
+        <Action
+          primary={!total}
+          title="Add item"
+          icon="plus"
+          disabled={busy}
+          onPress={() => setForm('add')}
+        />
+        {total > 0 && <Action primary title="Checkout" disabled={busy} onPress={() => setForm('checkout')} />}
+      </View>
+      {form === 'checkout' && <PaymentForm cart={id} total={total} close={close} />}
+      {form === 'add' && <ItemForm cart={id} close={close} />}
+    </View>
   );
 }
