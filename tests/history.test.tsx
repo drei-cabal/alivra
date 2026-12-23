@@ -10,6 +10,7 @@ jest.mock('react-native-safe-area-context', () => ({
 
 function fixture() {
   const d = empty();
+  d.prefs.dateFormat = 'YYYY-MM-DD';
   d.accounts.push(
     { id: 1, name: 'Wallet', type: 'Cash', archived: 0, icon: 'wallet', color: '#AC4866' },
     { id: 2, name: 'Bank', type: 'Bank', archived: 0, icon: 'bank', color: '#356C91' },

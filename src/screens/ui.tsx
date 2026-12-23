@@ -16,6 +16,16 @@ import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import type { Editor } from '../ledger/actions';
 import { Data, Prefs, tabs } from '../ledger/model';
 import { pesos } from '../ledger/money';
+import { presetStyle } from './typography';
+
+export type TabName = (typeof tabs)[number];
+export const nav: Record<TabName, Glyph> = {
+  Home: 'home-variant-outline',
+  History: 'format-list-bulleted',
+  Accounts: 'wallet-outline',
+  Plans: 'target',
+  More: 'dots-horizontal',
+};
 
 export const accents = {
   Rose: ['#FBE1E8', '#8C3657', '#FFD1DD'],
@@ -59,6 +69,8 @@ export function palette(p: Prefs, dark: boolean, width = 384, fontScale = 1) {
     width,
     fontScale,
     dark,
+    regular: presetStyle(p.font),
+    strong: presetStyle(p.font, true),
   };
 }
 export type Page =
@@ -70,7 +82,14 @@ export type Page =
   | 'Shopping'
   | 'Cart'
   | 'Analytics'
-  | 'Preferences'
+  | 'Settings'
+  | 'Appearance'
+  | 'Dashboard'
+  | 'Navigation'
+  | 'Privacy & Security'
+  | 'Financial Automation'
+  | 'Data & Backups'
+  | 'About Alivra'
   | 'Data'
   | 'Budgets'
   | 'Savings'
@@ -127,7 +146,7 @@ export function Label({
       numberOfLines={lines}
       accessibilityRole={header ? 'header' : undefined}
       style={[
-        { fontSize: size, color: color ?? (muted ? t.muted : t.text), fontWeight: bold ? '700' : '400' },
+        { fontSize: size, color: color ?? (muted ? t.muted : t.text), ...(bold ? t.strong : t.regular) },
         style,
       ]}
     >
@@ -147,18 +166,20 @@ export function Tap({
   style,
   selected,
   disabled,
+  role = 'button',
 }: Kids & {
   onPress: () => void;
   label?: string;
   style?: ViewStyle;
   selected?: boolean;
   disabled?: boolean;
+  role?: 'button' | 'radio';
 }) {
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={role}
       accessibilityLabel={label}
-      accessibilityState={{ selected, disabled }}
+      accessibilityState={role === 'radio' ? { checked: selected, disabled } : { selected, disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -409,6 +430,7 @@ export function Field({
           borderRadius: 14,
           paddingHorizontal: 14,
           fontSize: 16,
+          ...t.regular,
           color: t.text,
           backgroundColor: t.card,
         }}

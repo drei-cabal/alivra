@@ -1,3 +1,4 @@
+import { displayDate } from './display';
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Modal, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -309,7 +310,7 @@ function ParcelForm({ parcel, close }: FormProps & { parcel?: Parcel }) {
         ))}
       {linked ? (
         purchase && (
-          <Line title="PayLater purchase" sub={purchase.day}>
+          <Line title="PayLater purchase" sub={displayDate(purchase.day, d.prefs.dateFormat)}>
             <Money value={purchase.centavos} />
           </Line>
         )
@@ -359,7 +360,7 @@ function paymentState(d: Data, p: Parcel, today: string) {
   const upcoming = purchase && purchase.day > today;
   const remaining = parcelRemaining(d, p, today);
   const status = upcoming
-    ? 'Upcoming purchase · ' + purchase.day
+    ? 'Upcoming purchase · ' + displayDate(purchase.day, d.prefs.dateFormat)
     : p.prepaid
       ? 'Paid elsewhere'
       : !remaining
@@ -392,7 +393,7 @@ export function Parcels() {
         {rows.map((p) => {
           const { remaining, status } = paymentState(d, p, today);
           const reminder = deliveryReminder(p, today);
-          const eta = p.status === 'Delivered' ? '' : p.expected;
+          const eta = p.status === 'Delivered' ? '' : displayDate(p.expected, d.prefs.dateFormat);
           return (
             <Line
               key={p.id}
@@ -434,7 +435,7 @@ export function ParcelDetail({ id }: { id: number }) {
     <>
       <Card tinted>
         <Heading title={parcel.name} action="Edit" onPress={() => setForm('edit')} />
-        <Line title={parcel.status} sub={parcel.platform + ' · Expected ' + parcel.expected} />
+        <Line title={parcel.status} sub={parcel.platform + ' · Expected ' + displayDate(parcel.expected, d.prefs.dateFormat)} />
         {!!reminder && reminder !== parcel.status && (
           <Label color={t.accent} bold>
             {reminder}
@@ -501,7 +502,7 @@ export function Shopping() {
                 <Line
                   key={c.id}
                   title={names.slice(0, 2).join(', ') || 'Empty cart'}
-                  sub={'Cart #' + c.id + ' · ' + (expense?.day ?? c.day)}
+                  sub={'Cart #' + c.id + ' · ' + displayDate(expense?.day ?? c.day, d.prefs.dateFormat)}
                   onPress={() => go('Cart', c.id)}
                 >
                   <Money
@@ -594,7 +595,7 @@ export function Cart({ id }: { id: number }) {
       <Card tinted>
         <Line
           title={paid ? 'Checked out' : 'Running total'}
-          sub={'Cart #' + id + ' · ' + (expense?.day ?? cart.day)}
+          sub={'Cart #' + id + ' · ' + displayDate(expense?.day ?? cart.day, d.prefs.dateFormat)}
         >
           <Money value={total} size={20} hidden={hidden} />
         </Line>

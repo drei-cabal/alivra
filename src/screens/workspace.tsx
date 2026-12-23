@@ -20,28 +20,24 @@ import { useSQLiteContext } from 'expo-sqlite';
 import * as SplashScreen from 'expo-splash-screen';
 
 import { DialogHost, DialogProvider, useNotice } from './dialogs';
-import { Data, decode, defaults, tabs } from '../ledger/model';
+import { Data, decode, defaults } from '../ledger/model';
 import { hasDue, postDue } from '../ledger/finance';
 import { confirmCredential, isUnlocked } from '../../modules/device-credential';
 import { localDay } from '../ledger/calendar';
 import { load, save } from '../ledger/storage';
-import { App, Context, Editor, Glyph, Label, Page, palette, s, SymbolIcon, Tap, useApp } from './ui';
+import { App, Context, Editor, Label, nav, Page, palette, s, SymbolIcon, TabName, Tap, useApp } from './ui';
 import { Parcels, ParcelDetail, Shopping, Cart, CartFooter } from './commerce';
 import { Home } from './home';
 import { AccountLibrary, LibraryEditor } from './library';
 import { Categories, Analytics, History } from './activity';
-import { Goals, LoanDetail, Loans, PlanMenu, Recurring } from './plans';
-import { Files, More, Preferences } from './settings';
+import { Goals, LoanDetail, loanRouteIds, Loans, PlanMenu, Recurring } from './plans';
+import { Appearance, Automation, Files, More, Privacy, Settings, settingsPages } from './settings';
+import { About } from './about';
+import { LayoutEditor } from './layoutEditor';
+import { displayDate } from './display';
 import { Sheet } from './editor';
 
-type TabName = (typeof tabs)[number];
-const nav: Record<TabName, Glyph> = {
-  Home: 'home-variant-outline',
-  History: 'format-list-bulleted',
-  Accounts: 'wallet-outline',
-  Plans: 'target',
-  More: 'dots-horizontal',
-};
+const morePages: readonly Page[] = ['Settings', 'Data', 'Analytics', 'Categories', 'About Alivra', ...settingsPages];
 
 function useMotionEnabled() {
   const [enabled, setEnabled] = useState(false);
@@ -164,11 +160,21 @@ function PageBody({ page, account }: { page: Page; account?: number }) {
     case 'Loan':
       return <LoanDetail id={account!} />;
     case 'Loans':
-      return <Loans />;
+      return <Loans key={account ?? 0}
+        initialSide={account === loanRouteIds.borrow ? 'borrow' : account === loanRouteIds.lend ? 'lend' : undefined} />;
     case 'Recurring':
       return <Recurring />;
-    case 'Preferences':
-      return <Preferences />;
+    case 'Settings':
+      return <Settings />;
+    case 'Appearance':
+      return <Appearance />;
+    case 'Privacy & Security':
+      return <Privacy />;
+    case 'Financial Automation':
+      return <Automation />;
+    case 'About Alivra':
+      return <About />;
+    case 'Data & Backups':
     case 'Data':
       return <Files />;
     case 'More':
@@ -233,11 +239,7 @@ function PageContent({
           <View style={s.grow}>
             {page === 'Home' && (
               <Label size={14} muted>
-                {new Date(today + 'T12:00:00').toLocaleDateString('en-PH', {
-                  weekday: 'long',
-                  month: 'long',
-                  day: 'numeric',
-                })}
+                {displayDate(today, d.prefs.dateFormat, true)}
               </Label>
             )}
             <Label size={26} bold header>
@@ -248,9 +250,9 @@ function PageContent({
       )}
       {page === 'Accounts' ? (
         <AccountLibrary />
-      ) : page === 'History' ? (
+      ) : page === 'History' || page === 'Categories' ? (
         <View style={{ flex: 1, paddingHorizontal: 16, paddingBottom: 8, gap: t.gap }}>
-          <History account={account} />
+          {page === 'History' ? <History account={account} /> : <Categories />}
         </View>
       ) : (
         <ScrollView
@@ -260,6 +262,8 @@ function PageContent({
         >
           {page === 'Manage Categories' ? (
             <LibraryEditor setDragging={setDragging} />
+          ) : page === 'Dashboard' || page === 'Navigation' ? (
+            <LayoutEditor group={page === 'Dashboard' ? 'widgets' : 'tabs'} setDragging={setDragging} />
           ) : (
             <PageBody page={page} account={account} />
           )}
@@ -319,7 +323,7 @@ function SaveStatus() {
     </View>
   ) : null;
 }
-function Frame({ page, account, back }: PageProps) {
+function Frame({ page, account, back, loanScope }: PageProps & { loanScope?: number }) {
   const { d, t, motion } = useApp();
   const inset = useSafeAreaInsets();
   const parents: Partial<Record<Page, Page>> = {
@@ -350,17 +354,13 @@ function Frame({ page, account, back }: PageProps) {
         paddingRight: inset.right,
       }}
     >
-      {(parent ? [parent, page] : [page]).map((name) => (
-        <PageContent
-          key={name + String(name === page ? account : undefined)}
-          page={name}
-          account={name === page ? account : undefined}
-          back={back}
-          motion={motion}
-          reverse={reverse}
-          inactive={name !== page}
-        />
-      ))}
+      {(parent ? [parent, page] : [page]).map((name) => {
+        const subject = name === page ? account : name === 'Loans' ? loanScope : undefined;
+        return (
+          <PageContent key={name + String(subject)} page={name} account={subject} back={back}
+            motion={motion} reverse={reverse} inactive={name !== page} />
+        );
+      })}
       <SaveStatus />
       <View
         style={{
@@ -390,7 +390,7 @@ function Frame({ page, account, back }: PageProps) {
               'Recurring',
             ].includes(page) &&
               name === 'Plans') ||
-            (['Preferences', 'Data', 'Analytics', 'Categories'].includes(page) && name === 'More');
+            (morePages.includes(page) && name === 'More');
           return <NavigationTab key={name} name={name} active={active} motion={motion} />;
         })}
       </View>
@@ -420,6 +420,7 @@ function LedgerWorkspace() {
     [locked, lock] = useState(true);
   const [page, show] = useState<Page>('Home'),
     [account, filter] = useState<number>(),
+    [loanScope, setLoanScope] = useState<number>(),
     [editor, edit] = useState<Editor | null>(null);
   const current = useRef<Data | undefined>(undefined),
     writing = useRef(false),
@@ -431,7 +432,9 @@ function LedgerWorkspace() {
         if (active) {
           current.current = d;
           setData(d);
-          lock(d.prefs.lock && !isUnlocked());
+          const needsUnlock = d.prefs.lock && !isUnlocked();
+          lock(needsUnlock);
+          if (!needsUnlock) show(d.prefs.launchPage ?? 'Home');
         }
       },
       () => {
@@ -443,6 +446,7 @@ function LedgerWorkspace() {
     };
   }, [db]);
   const go = useCallback((next: Page, id?: number) => {
+    if (next === 'Loans') setLoanScope(id);
     show(next);
     filter(id);
     edit(null);
@@ -458,18 +462,19 @@ function LedgerWorkspace() {
       return true;
     }
     if (page === 'Loan' || page === 'Purchase') {
-      go(page === 'Purchase' ? 'PayLater' : 'Loans');
+      if (page === 'Purchase') go('PayLater');
+      else go('Loans', loanScope);
       return true;
     }
     go(
       ['Budgets', 'Savings', 'Loans', 'PayLater', 'Parcels', 'Shopping', 'Recurring'].includes(page)
         ? 'Plans'
-        : ['Analytics', 'Categories', 'Data', 'Preferences'].includes(page)
-          ? 'More'
+        : morePages.includes(page)
+          ? settingsPages.includes(page) ? 'Settings' : 'More'
           : 'Home',
     );
     return true;
-  }, [go, page]);
+  }, [go, page, loanScope]);
   useEffect(() => {
     const key = BackHandler.addEventListener('hardwareBackPress', back);
     return () => key.remove();
@@ -560,7 +565,10 @@ function LedgerWorkspace() {
         ) : data ? (
           <Tap
             onPress={async () => {
-              if (await authenticate()) lock(false);
+              if (await authenticate()) {
+                show(current.current?.prefs.launchPage ?? 'Home');
+                lock(false);
+              }
               else
                 notify(
                   'Still locked',
@@ -570,7 +578,7 @@ function LedgerWorkspace() {
             }}
             style={{ padding: 20, borderRadius: 20, backgroundColor: t.tint }}
           >
-            <Text style={{ fontWeight: '700', fontSize: 18, color: t.accent }}>Unlock records</Text>
+            <Text style={{ ...t.strong, fontSize: 18, color: t.accent }}>Unlock records</Text>
           </Tap>
         ) : null}
         <DialogHost t={t} motion={motion} />
@@ -599,7 +607,7 @@ function LedgerWorkspace() {
   return (
     <Context.Provider value={app}>
       <SaveContext.Provider value={saved}>
-        <Frame page={page} account={account} back={back} />
+        <Frame page={page} account={account} back={back} loanScope={loanScope} />
       </SaveContext.Provider>
       {editor && <Sheet key={editor.table + editor.id} editor={editor} />}
       <DialogHost t={t} motion={motion} />

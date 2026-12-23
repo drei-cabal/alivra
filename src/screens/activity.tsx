@@ -1,3 +1,4 @@
+import { displayDate } from './display';
 import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Modal, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,7 +8,7 @@ import { accountMasked } from './library';
 import { DateField } from './dateField';
 import { historyRows } from '../ledger/history';
 import { reservations } from '../ledger/savings';
-import { Entry } from '../ledger/model';
+import type { Data, Entry } from '../ledger/model';
 import { range, validDay } from '../ledger/calendar';
 import { balance, delta, report } from '../ledger/finance';
 import {
@@ -66,7 +67,7 @@ export function Activity({
         loan?.provider && e.kind === 'repay' ? 'PayLater payment' : e.kind,
         direction,
         cat && cat.name !== title ? cat.name : null,
-        grouped ? null : e.day,
+        grouped ? null : displayDate(e.day, d.prefs.dateFormat),
         e.tags,
       ]
         .filter(Boolean)
@@ -300,7 +301,7 @@ export function History({ account }: { account?: number }) {
                   {sort !== 'Largest' && rows[index - 1]?.day !== e.day && (
                     <View style={{ paddingVertical: 8 }}>
                       <Label header bold color={t.accent} size={13}>
-                        {e.day}
+                        {displayDate(e.day, d.prefs.dateFormat)}
                       </Label>
                     </View>
                   )}
@@ -308,7 +309,7 @@ export function History({ account }: { account?: number }) {
                     <Line
                       icon="history"
                       title={e.label}
-                      sub={sort === 'Largest' ? e.day + ' · Activity only' : 'Activity only'}
+                      sub={sort === 'Largest' ? displayDate(e.day, d.prefs.dateFormat) + ' · Activity only' : 'Activity only'}
                     >
                       {e.centavos !== 0 && (
                         <View style={{ alignItems: 'flex-end' }}>
@@ -328,7 +329,7 @@ export function History({ account }: { account?: number }) {
                       icon="piggy-bank"
                       title={e.label}
                       sub={[
-                        sort === 'Largest' ? e.day : null,
+                        sort === 'Largest' ? displayDate(e.day, d.prefs.dateFormat) : null,
                         d.accounts.find((a) => a.id === e.account_id)?.name,
                         e.account_id ? 'Reserve only' : 'Target · Activity only',
                       ]
@@ -359,19 +360,32 @@ function accountOptions(items: { id: number; name: string }[]): Option[] {
 }
 
 export function Categories() {
-  const { d, edit, change } = useApp();
+  const { d, t, edit, busy, change } = useApp();
   const confirm = useConfirm();
+  const [query, search] = useState('');
+  const [type, filter] = useState('');
+  const [openId, showActions] = useState<number>();
+  const list = useRef<FlatList<CategoryRow>>(null);
   const table = 'categories';
-  const rows = d.categories.filter((c) => !c.archived).sort((a, b) => a.position - b.position);
+  const term = query.trim().toLowerCase();
+  const rows = activeCategories(d.categories);
+  const visible = rows.filter((row) => (!type || row.type === type) && row.name.toLowerCase().includes(term));
+  const narrow = t.width / t.fontScale < 350;
+
+  function resetActions() {
+    showActions(undefined);
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }
   function reorder(id: number, step: number) {
+    if (term) return;
     change((x) => {
-      const active = x.categories.filter((c) => !c.archived).sort((a, b) => a.position - b.position);
-      const index = active.findIndex((c) => c.id === id);
-      const current = active[index];
-      const neighbor = active[index + step];
-      if (!current || !neighbor) return;
-      active.splice(index, 1);
-      active.splice(index + step, 0, current);
+      const active = activeCategories(x.categories);
+      const slots = active.flatMap((row, index) => (!type || row.type === type ? [index] : []));
+      const index = slots.findIndex((slot) => active[slot]?.id === id);
+      const source = slots[index];
+      const target = slots[index + step];
+      if (source === undefined || target === undefined) return;
+      [active[source], active[target]] = [active[target]!, active[source]!];
       active.forEach((category, i) => {
         category.position = i + 1;
       });
@@ -379,59 +393,144 @@ export function Categories() {
   }
   return (
     <>
-      <View style={s.row}>
-        <Action primary icon="plus" title="Category" onPress={() => edit({ table })} />
+      <View style={s.row} testID="category-toolbar">
+        <Field
+          inline
+          title="Search categories"
+          placeholder="Search categories"
+          value={query}
+          set={(text) => {
+            search(text);
+            resetActions();
+          }}
+        />
+        {narrow ? (
+          <Tap
+            label="Add Category"
+            style={{ alignItems: 'center', borderRadius: 12, backgroundColor: t.accent }}
+            onPress={() => edit({ table })}
+          >
+            <SymbolIcon name="plus" color={t.on} />
+          </Tap>
+        ) : (
+          <Action primary icon="plus" title="Add Category" onPress={() => edit({ table })} />
+        )}
       </View>
-      {!rows.length && (
-        <Card>
-          <Label muted>Add a category for your reports.</Label>
-        </Card>
-      )}
-      {rows.map((a) => {
-        const parent = d.categories.find((c) => c.id === a.parent_id);
-        const hasChildren = rows.some((c) => c.parent_id === a.id);
-        return (
-          <Card key={a.id}>
-            <Line
-              title={a.name}
-              icon={a.icon}
-              color={a.color}
-              sub={[a.type, parent?.name].filter(Boolean).join(' · ')}
-              onPress={() => edit({ table, id: a.id })}
+      <View style={s.wrap} accessibilityLabel="Category type">
+        {options(['All', 'Income', 'Expense']).map(([, label]) => {
+          const value = label === 'All' ? '' : label.toLowerCase();
+          const selected = type === value;
+          return (
+            <Tap
+              key={label}
+              label={label}
+              selected={selected}
+              style={{
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                backgroundColor: selected ? t.tint : t.card,
+                borderWidth: 1,
+                borderColor: selected ? t.accent : t.line,
+              }}
+              onPress={() => {
+                filter(value);
+                resetActions();
+              }}
             >
-              <SymbolIcon name="pencil-outline" />
-            </Line>
-            <View style={s.wrap}>
-              {[-1, 1].map((step) => (
-                <Tap
-                  key={step}
-                  label={step < 0 ? 'Move up' : 'Move down'}
-                  style={{ width: 48, alignItems: 'center' }}
-                  onPress={() => reorder(a.id, step)}
-                >
-                  <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
-                </Tap>
-              ))}
-              <Action
-                danger
-                title="Delete"
-                onPress={() =>
-                  confirm(
-                    hasChildren ? 'Delete ' + a.name + ' and its subcategories?' : 'Delete ' + a.name + '?',
-                    'Past transactions and budgets keep their categories. Linked schedules will pause.',
-                    async () => {
-                      await change((x) => deleteCategory(x, a.id));
-                    },
-                  )
-                }
-              />
-            </View>
+              <Label bold={selected} color={selected ? t.accent : t.text}>{label}</Label>
+            </Tap>
+          );
+        })}
+      </View>
+      <FlatList
+        ref={list}
+        testID="category-list"
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 16 }}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        data={visible}
+        keyExtractor={(row) => String(row.id)}
+        ListEmptyComponent={
+          <Card>
+            <Label muted>
+              {rows.length ? 'No categories match these filters.' : 'Add a category for your reports.'}
+            </Label>
           </Card>
-        );
-      })}
+        }
+        renderItem={({ item, index }) => {
+          const parent = d.categories.find((row) => row.id === item.parent_id);
+          const open = item.id === openId;
+          const typeLabel = item.type === 'income' ? 'Income' : 'Expense';
+          const editCategory = () => edit({ table, id: item.id });
+          return (
+            <View style={{ paddingHorizontal: 6, paddingVertical: 4, borderBottomWidth: 1, borderColor: t.line }}>
+              <View style={s.row}>
+                <Tap style={s.grow} onPress={editCategory}>
+                  <Line
+                    title={item.name}
+                    icon={item.icon}
+                    color={item.color}
+                    sub={parent ? typeLabel + ' · ' + parent.name : typeLabel}
+                  />
+                </Tap>
+                <Tap
+                  label={'Actions for ' + item.name}
+                  selected={open}
+                  style={{ alignItems: 'center' }}
+                  onPress={() => showActions(open ? undefined : item.id)}
+                >
+                  <SymbolIcon name={open ? 'chevron-up' : 'dots-vertical'} />
+                </Tap>
+              </View>
+              {open && (
+                <>
+                  {!!term && <Label muted size={13}>Clear search to reorder categories.</Label>}
+                  <View style={s.wrap}>
+                    <Action icon="pencil-outline" title="Edit" onPress={editCategory} />
+                    {[-1, 1].map((step) => (
+                      <Tap
+                        key={step}
+                        label={'Move ' + item.name + (step < 0 ? ' up' : ' down')}
+                        style={{ alignItems: 'center' }}
+                        disabled={busy || !!term || !visible[index + step]}
+                        onPress={() => reorder(item.id, step)}
+                      >
+                        <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
+                      </Tap>
+                    ))}
+                    <Action
+                      danger
+                      disabled={busy}
+                      title="Delete"
+                      onPress={() => {
+                        const hasChildren = rows.some((row) => row.parent_id === item.id);
+                        confirm(
+                          'Delete ' + item.name + (hasChildren ? ' and its subcategories?' : '?'),
+                          'Past transactions and budgets keep their categories. Linked schedules will pause.',
+                          async () => {
+                            if (await change((x) => deleteCategory(x, item.id))) showActions(undefined);
+                          },
+                        );
+                      }}
+                    />
+                  </View>
+                </>
+              )}
+            </View>
+          );
+        }}
+      />
     </>
   );
 }
+
+type CategoryRow = Data['categories'][number];
+
+function activeCategories(categories: CategoryRow[]) {
+  return categories.filter((row) => !row.archived).sort((a, b) => a.position - b.position || a.id - b.id);
+}
+
 export function Analytics() {
   const { d, t, today } = useApp();
   const [account, set] = useState(''),

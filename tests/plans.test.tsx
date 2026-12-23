@@ -12,6 +12,7 @@ jest.mock('react-native-safe-area-context', () => ({
 
 function fixture() {
   const d = empty();
+  d.prefs.dateFormat = 'YYYY-MM-DD';
   const today = '2026-01-20';
   d.debts.push(
     { id: 1, name: 'Ada', side: 'borrow', due: '2026-01-19' },

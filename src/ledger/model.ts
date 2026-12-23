@@ -138,12 +138,19 @@ export const tables = {
 };
 export const widgets = ['Balance', 'Cash flow', 'Budgets', 'Savings', 'Upcoming', 'Recent'] as const;
 export const tabs = ['Home', 'History', 'Accounts', 'Plans', 'More'] as const;
+export const fontPresets = ['Default', 'Modern', 'Elegant', 'Formal', 'Soft'] as const;
+export const dateFormats = ['System', 'YYYY-MM-DD', 'DD/MM/YYYY', 'MMM D, YYYY'] as const;
+export const timeFormats = ['System', '12-hour', '24-hour'] as const;
 const permutation = <T extends readonly [string, ...string[]]>(values: T) =>
   z.array(z.enum(values)).refine((xs) => xs.length === values.length && new Set(xs).size === values.length);
 export const preferences = z.strictObject({
   theme: z.enum(['Light', 'Dark', 'System']),
   accent: z.enum(['Rose', 'Lilac', 'Mint', 'Sky', 'Peach']),
   compact: z.boolean(),
+  font: z.enum(fontPresets).optional(),
+  dateFormat: z.enum(dateFormats).optional(),
+  timeFormat: z.enum(timeFormats).optional(),
+  launchPage: z.enum(tabs).optional(),
   hidden: z.boolean(),
   accountsHidden: z.boolean().optional(),
   // Overrides for All (-1), Uncategorized (0) and custom category IDs.

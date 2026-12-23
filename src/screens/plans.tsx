@@ -4,10 +4,11 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Data, Rule } from '../ledger/model';
 import { loanTotals, nextDue, outstanding, post, saved, spent } from '../ledger/finance';
-import { Action, Card, Field, Heading, Label, Line, Meter, Money, s, useApp, Page, Glyph } from './ui';
+import { Action, Card, Choices, Field, Heading, Label, Line, Meter, Money, s, useApp, Page, Glyph } from './ui';
 import { Activity } from './activity';
 import { DividedList } from './planRows';
 import { deliveryReminder } from '../ledger/commerce';
+import { displayDate } from './display';
 
 export function PlanMenu() {
   const { go, d, today } = useApp();
@@ -75,10 +76,10 @@ export function Progress({
   const value = isGoal ? saved(d, item.id, today) : spent(d, item, today);
   const desc = isGoal
     ? item.deadline
-      ? 'By ' + item.deadline
+      ? 'By ' + displayDate(item.deadline, d.prefs.dateFormat)
       : 'Savings goal'
     : item.period === 'custom'
-      ? item.start + ' – ' + item.end
+      ? displayDate(item.start ?? '', d.prefs.dateFormat) + ' – ' + displayDate(item.end ?? '', d.prefs.dateFormat)
       : item.period === 'week'
         ? 'This week'
         : 'This month';
@@ -180,7 +181,10 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
                     <Line
                       key={a.id}
                       title={d.accounts.find((x) => x.id === a.account_id)!.name}
-                      sub={(a.centavos < 0 ? 'Withdrawal' : 'Contribution') + ' · ' + a.day}
+                      sub={
+                        (a.centavos < 0 ? 'Withdrawal' : 'Contribution') + ' · ' +
+                        displayDate(a.day, d.prefs.dateFormat)
+                      }
                       onPress={
                         d.accounts.find((x) => x.id === a.account_id)?.archived
                           ? undefined
@@ -201,9 +205,18 @@ export function Goals({ budgets = false }: { budgets?: boolean }) {
     </>
   );
 }
-export function Loans({ payLater = false }: { payLater?: boolean }) {
+export const loanRouteIds = { borrow: 1, lend: 2 } as const;
+
+export function Loans({
+  payLater = false,
+  initialSide,
+}: {
+  payLater?: boolean;
+  initialSide?: Data['debts'][number]['side'];
+}) {
   const { d, today, edit, go } = useApp();
   const [query, search] = useState('');
+  const [side, setSide] = useState<string>(initialSide ?? 'all');
   const totals = loanTotals(d, today);
   const principals = new Map(
     d.ledger
@@ -213,6 +226,7 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
   const matches = d.debts.filter(
     (x) =>
       !!x.provider === payLater &&
+      (payLater || side === 'all' || x.side === side) &&
       [x.name, x.provider].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
@@ -239,6 +253,18 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
           </>
         )}
       </Card>
+      {!payLater && (
+        <Choices
+          title="Loan direction"
+          value={side}
+          set={setSide}
+          options={[
+            ['all', 'All'],
+            ['borrow', 'Borrowed'],
+            ['lend', 'Lent'],
+          ]}
+        />
+      )}
       <Field
         title={payLater ? 'Search PayLater' : 'Search loans'}
         value={query}
@@ -252,7 +278,7 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
               ? query
                 ? 'No matching purchases.'
                 : 'No purchases yet.'
-              : query
+              : query || side !== 'all'
                 ? 'No matching loans.'
                 : 'No loans yet.'}
           </Label>
@@ -268,7 +294,8 @@ export function Loans({ payLater = false }: { payLater?: boolean }) {
                 : amount < principal.centavos
                   ? 'Partly paid'
                   : 'Pending';
-          const due = x.due && (amount && x.due < today ? 'Overdue · ' : 'Due ') + x.due;
+          const due =
+            x.due && (amount && x.due < today ? 'Overdue · ' : 'Due ') + displayDate(x.due, d.prefs.dateFormat);
           const direction = !payLater && (x.side === 'borrow' ? 'Borrowed' : 'Lent');
           return (
             <Line
@@ -307,10 +334,10 @@ export function LoanDetail({ id, payLater = false }: { id: number; payLater?: bo
         <Heading title={loan.name} action="Edit" onPress={() => edit({ table: 'debts', id })} />
         <Label muted>
           {payLater
-            ? loan.provider + ' · ' + principal.day
+            ? loan.provider + ' · ' + displayDate(principal.day, d.prefs.dateFormat)
             : (loan.side === 'borrow' ? 'Borrowed' : 'Lent') +
               ' · ' +
-              principal.day +
+              displayDate(principal.day, d.prefs.dateFormat) +
               ' · ' +
               (account?.name ?? 'No account')}
         </Label>
@@ -319,7 +346,7 @@ export function LoanDetail({ id, payLater = false }: { id: number; payLater?: bo
         </Line>
         <Line
           title={principal.day > today ? 'Upcoming' : left ? 'Outstanding' : 'Settled'}
-          sub={loan.due ? 'Due ' + loan.due : undefined}
+          sub={loan.due ? 'Due ' + displayDate(loan.due, d.prefs.dateFormat) : undefined}
         >
           <Money value={left} color={loan.due && loan.due < today && left ? t.bad : t.accent} />
         </Line>
@@ -362,7 +389,8 @@ export function Schedule({ r, day }: { r: Rule; day: string }) {
             : 'Paused'
           : !day
             ? 'Finished'
-            : (day < today ? 'Overdue' : day === today ? 'Due today' : 'Upcoming') + ' · ' + day
+            : (day < today ? 'Overdue' : day === today ? 'Due today' : 'Upcoming') +
+              ' · ' + displayDate(day, d.prefs.dateFormat)
       }
       onPress={() => edit({ table: 'rules', id: r.id })}
     >

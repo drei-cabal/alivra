@@ -16,7 +16,7 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 }),
 }));
 
-it('keeps a locked ledger hidden on cancellation or native failure until a credential succeeds', async () => {
+it('keeps the launch tab hidden on cancellation or native failure until a credential succeeds', async () => {
   const version = Object.getOwnPropertyDescriptor(Platform, 'Version')!;
   const confirm = jest.mocked(confirmCredential);
   confirm
@@ -25,7 +25,7 @@ it('keeps a locked ledger hidden on cancellation or native failure until a crede
     .mockResolvedValueOnce(true);
   mockDb = {
     getAllAsync: async () => [],
-    getFirstAsync: async () => ({ value: JSON.stringify({ ...defaults, lock: true }) }),
+    getFirstAsync: async () => ({ value: JSON.stringify({ ...defaults, lock: true, launchPage: 'History' }) }),
   } as unknown as SQLiteDatabase;
   try {
     Object.defineProperty(Platform, 'Version', { configurable: true, value: 36 });
@@ -35,10 +35,10 @@ it('keeps a locked ledger hidden on cancellation or native failure until a crede
       await fireEvent.press(unlock);
       expect(await screen.findByText('Still locked')).toBeTruthy();
       await fireEvent.press(screen.getByRole('button', { name: 'OK' }));
-      expect(screen.queryByText('Total balance')).toBeNull();
+      expect(screen.queryByLabelText('Search')).toBeNull();
     }
     await fireEvent.press(unlock);
-    expect(await screen.findByText('Total balance')).toBeTruthy();
+    expect(await screen.findByLabelText('Search')).toBeTruthy();
     expect(confirm).toHaveBeenCalledTimes(3);
   } finally {
     Object.defineProperty(Platform, 'Version', version);
@@ -61,6 +61,25 @@ it('preserves a locked ledger on older Android without requesting a mixed-mode f
   } finally {
     Object.defineProperty(Platform, 'Version', version);
   }
+});
+
+it('opens the same backup tools from More and Settings', async () => {
+  mockDb = {
+    getAllAsync: async () => [],
+    getFirstAsync: async () => ({ value: JSON.stringify(defaults) }),
+  } as unknown as SQLiteDatabase;
+  await render(<Workspace />);
+  const press = async (label: string) => fireEvent.press(await screen.findByLabelText(label));
+  const tap = async (title: string) => fireEvent.press(await screen.findByText(title));
+  await press('More');
+  await tap('Data');
+  expect(await screen.findByText('Save backup')).toBeTruthy();
+  await press('Back');
+  await tap('Settings');
+  await tap('Data & Backups');
+  expect(await screen.findByText('Restore backup')).toBeTruthy();
+  await press('Back');
+  expect(await screen.findByText('Appearance')).toBeTruthy();
 });
 
 it('creates a cash account, records an expense and persists appearance on restart', async () => {
@@ -153,9 +172,10 @@ it('creates a cash account, records an expense and persists appearance on restar
     await input('Amount · PHP', '20');
     await tap('Save');
     expect(await screen.findByText('Settled')).toBeTruthy();
-    expect(screen.queryByLabelText('Preferences')).toBeNull();
+    expect(screen.queryByLabelText('Settings')).toBeNull();
     await fireEvent.press(screen.getByLabelText('More'));
-    await tap('Preferences');
+    await tap('Settings');
+    await tap('Appearance');
     await tap('Mint');
     await waitFor(async () => expect((await load(mockDb)).prefs.accent).toBe('Mint'));
     await ui.unmount();

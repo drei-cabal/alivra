@@ -104,7 +104,7 @@ export function DialogHost({ t, motion }: { t: ReturnType<typeof palette>; motio
           opacity: pressed ? 0.75 : 1,
         })}
       >
-        <Text style={{ color: accept ? t.on : t.accent, fontWeight: '700', textAlign: 'center' }}>
+        <Text style={{ color: accept ? t.on : t.accent, ...t.strong, textAlign: 'center' }}>
           {label}
         </Text>
       </Pressable>
@@ -145,10 +145,10 @@ export function DialogHost({ t, motion }: { t: ReturnType<typeof palette>; motio
           }}
         >
           <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
-            <Text accessibilityRole="header" style={{ color: tone, fontSize: 21, fontWeight: '700' }}>
+            <Text accessibilityRole="header" style={{ color: tone, fontSize: 21, ...t.strong }}>
               {notice.title}
             </Text>
-            <Text accessibilityLiveRegion="polite" style={{ color: t.text, fontSize: 16, marginTop: 10 }}>
+            <Text accessibilityLiveRegion="polite" style={{ color: t.text, fontSize: 16, marginTop: 10, ...t.regular }}>
               {notice.message}
             </Text>
           </ScrollView>

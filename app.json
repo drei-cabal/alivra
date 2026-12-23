@@ -2,14 +2,14 @@
   "expo": {
     "name": "Alivra",
     "slug": "alivra",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "icon": "./assets/icon.png",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "app.alivra.budget",
-      "versionCode": 7,
+      "versionCode": 8,
       "adaptiveIcon": {
         "backgroundColor": "#FCE4ED",
         "foregroundImage": "./assets/foreground.png"
@@ -35,6 +35,23 @@
           "dark": {
             "backgroundColor": "#19171D",
             "image": "./assets/foreground.png"
+          }
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              "./assets/fonts/inter-400.ttf",
+              "./assets/fonts/inter-700.ttf",
+              "./assets/fonts/manrope-400.ttf",
+              "./assets/fonts/manrope-700.ttf",
+              "./assets/fonts/sourcesans3-400.ttf",
+              "./assets/fonts/sourcesans3-700.ttf",
+              "./assets/fonts/nunitosans-400.ttf",
+              "./assets/fonts/nunitosans-700.ttf"
+            ]
           }
         }
       ]

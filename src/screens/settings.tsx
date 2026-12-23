@@ -1,10 +1,12 @@
+import { displayDate, displayTime } from './display';
+import { fontNames, presetStyle } from './typography';
 import { isSecure } from '../../modules/device-credential';
 import React from 'react';
 import { useConfirm, useNotice } from './dialogs';
-import { Platform, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { Directory, File } from 'expo-file-system';
 import { balanceWarnings } from '../ledger/balances';
-import { empty, Prefs } from '../ledger/model';
+import { dateFormats, defaults, empty, fontPresets, Prefs, timeFormats } from '../ledger/model';
 import { backup, fromCsv, restore, toCsv } from '../ledger/exchange';
 import {
   accents,
@@ -23,22 +25,53 @@ import {
   useApp,
 } from './ui';
 
-export function More() {
-  const { go } = useApp();
+type Destination = [Page, Glyph, string?];
+
+function DestinationGroup({ title, rows }: { title?: string; rows: Destination[] }) {
+  const { go, t } = useApp();
   return (
     <Card>
-      {(
-        [
-          ['Analytics', 'chart-box-outline', 'Spending and cash flow'],
-          ['Categories', 'shape-outline', 'Organize income and spending'],
-          ['Preferences', 'tune', 'Appearance, navigation and privacy'],
-          ['Data', 'folder-outline', 'CSV, backups and restore'],
-        ] as [Page, Glyph, string][]
-      ).map(([name, icon, sub]) => (
-        <Line key={name} title={name} sub={sub} icon={icon} onPress={() => go(name)} />
+      {title && <Heading title={title} />}
+      {rows.map(([name, icon, sub], index) => (
+        <View key={name} style={index ? { borderTopWidth: 1, borderTopColor: t.line } : undefined}>
+          <Line title={name} sub={sub} icon={icon} onPress={() => go(name)} />
+        </View>
       ))}
     </Card>
   );
+}
+
+export const settingsPages: readonly Page[] = [
+  'Appearance', 'Dashboard', 'Navigation', 'Privacy & Security', 'Financial Automation', 'Data & Backups',
+];
+
+export function More() {
+  return (
+    <>
+      <DestinationGroup title="Financial management" rows={[
+        ['Analytics', 'chart-box-outline'],
+        ['Categories', 'shape-outline'],
+      ]} />
+      <DestinationGroup title="Application" rows={[
+        ['Settings', 'tune'],
+        ['Data', 'folder-outline'],
+        ['About Alivra', 'information-outline'],
+      ]} />
+    </>
+  );
+}
+
+export function Settings() {
+  const { d } = useApp();
+  const p = d.prefs;
+  return <DestinationGroup rows={[
+    ['Appearance', 'palette-outline', p.theme + ' · ' + p.accent],
+    ['Dashboard', 'view-dashboard-outline', 'Widgets and arrangement'],
+    ['Navigation', 'dock-bottom', 'Tab order and launch page'],
+    ['Privacy & Security', 'shield-lock-outline', 'Amount visibility and device lock'],
+    ['Financial Automation', 'calendar-sync-outline', p.auto ? 'Automatic posting on' : 'Automatic posting off'],
+    ['Data & Backups', 'folder-outline', 'CSV, backup and restore'],
+  ]} />;
 }
 
 function Toggle({ title, on, flip, sub }: { title: string; on: boolean; flip: () => void; sub?: string }) {
@@ -51,120 +84,114 @@ function Toggle({ title, on, flip, sub }: { title: string; on: boolean; flip: ()
     </Line>
   );
 }
-function Order({ group }: { group: 'widgets' | 'tabs' }) {
-  const { d, prefs } = useApp();
+export function Appearance() {
+  const { d, prefs, t, today } = useApp();
+  const confirm = useConfirm();
   const p = d.prefs;
-  const items = p[group];
-  const move = (i: number, step: number) => {
-    const list = [...items];
-    const [item] = list.splice(i, 1);
-    list.splice(i + step, 0, item!);
-    prefs({ [group]: list });
-  };
+  const exampleTime = new Date(2020, 0, 1, 15, 45);
+  return (
+    <>
+      <Card style={{ backgroundColor: t.tint }}>
+        <Heading title="Appearance preview" />
+        <Label bold size={24}>₱1,234.56</Label>
+        <Label>{displayDate(today, p.dateFormat, true)} · {displayTime(exampleTime, p.timeFormat)}</Label>
+      </Card>
+      <Card>
+        <Choices title="Theme" value={p.theme} options={options(['Light', 'Dark', 'System'])}
+          set={(x) => prefs({ theme: x as Prefs['theme'] })} />
+        <Choices title="Accent" value={p.accent} options={options(Object.keys(accents))}
+          set={(x) => prefs({ accent: x as Prefs['accent'] })} />
+        <Choices title="Density" value={p.compact ? 'Compact' : 'Balanced'}
+          options={options(['Balanced', 'Compact'])} set={(x) => prefs({ compact: x === 'Compact' })} />
+      </Card>
+      <Card>
+        <Heading title="Font" />
+        {fontPresets.map((font) => {
+          const selected = (p.font ?? 'Default') === font;
+          return (
+            <Tap key={font} label={font + ' font, ' + (font === 'Formal' ? 'based on ' : '') + fontNames[font]}
+              role="radio" selected={selected}
+              onPress={() => prefs({ font: font === 'Default' ? undefined : font })}
+              style={{ padding: t.gap, gap: 4, borderWidth: 1, borderRadius: 14,
+                borderColor: selected ? t.accent : t.line, backgroundColor: selected ? t.tint : t.card }}>
+              <View style={s.between}>
+                <Text style={{ fontSize: 19, color: t.text, flexShrink: 1, ...presetStyle(font, true) }}>
+                  {font === 'Formal' ? font : font + ' · ' + fontNames[font]}
+                </Text>
+                {selected && <SymbolIcon name="check" />}
+              </View>
+              {font === 'Formal' && <Label size={13} muted>Based on Source Sans 3</Label>}
+              <Text style={{ fontSize: 16, color: t.text, ...presetStyle(font) }}>
+                {'₱1,234.56 · Your monthly activity'}
+              </Text>
+            </Tap>
+          );
+        })}
+      </Card>
+      <Card>
+        <Choices title="Date display" value={p.dateFormat ?? 'System'} options={dateFormats.map(
+          (format) => [format, format + ' · ' + displayDate(today, format)],
+        )} set={(x) => prefs({ dateFormat: x === 'System' ? undefined : x as Prefs['dateFormat'] })} />
+        <Choices title="Time display" value={p.timeFormat ?? 'System'} options={timeFormats.map(
+          (format) => [format, format + ' · ' + displayTime(exampleTime, format)],
+        )} set={(x) => prefs({ timeFormat: x === 'System' ? undefined : x as Prefs['timeFormat'] })} />
+        <Label muted>Time format applies where a time is available. Ledger entries store calendar dates.</Label>
+      </Card>
+      <Action title="Reset appearance" icon="restore" onPress={() => confirm(
+        'Reset appearance?', 'Restore the default theme, accent, font, density and date and time formats.',
+        () => prefs({
+          theme: defaults.theme, accent: defaults.accent, compact: defaults.compact,
+          font: undefined, dateFormat: undefined, timeFormat: undefined,
+        }), 'Reset', 'warning',
+      )} />
+    </>
+  );
+}
+
+export function Privacy() {
+  const notify = useNotice();
+  const { d, prefs, go } = useApp();
+  const p = d.prefs;
   return (
     <Card>
-      <Heading title={group === 'tabs' ? 'Navigation' : 'Dashboard widgets'} />
-      {items.map((text, i) => {
-        const hidden = p.disabled.some((x) => x === text);
-        return (
-          <View key={text} style={s.row}>
-            <Label style={s.grow} bold>
-              {text}
-            </Label>
-            {group === 'widgets' && (
-              <Tap
-                label={(hidden ? 'Show ' : 'Hide ') + text}
-                style={{ width: 48, alignItems: 'center' }}
-                onPress={() =>
-                  prefs({
-                    disabled: hidden ? p.disabled.filter((x) => x !== text) : [...p.disabled, p.widgets[i]!],
-                  })
-                }
-              >
-                <SymbolIcon name={hidden ? 'eye-off-outline' : 'eye-outline'} />
-              </Tap>
-            )}
-            {[-1, 1].map((step) => (
-              <Tap
-                key={step}
-                label={'Move ' + text + (step < 0 ? ' up' : ' down')}
-                disabled={!items[i + step]}
-                style={{ width: 48, alignItems: 'center' }}
-                onPress={() => move(i, step)}
-              >
-                <SymbolIcon name={step < 0 ? 'arrow-up' : 'arrow-down'} />
-              </Tap>
-            ))}
-          </View>
-        );
-      })}
+      <Toggle title="Hide Home amounts" sub="Masks dashboard amounts. Account eyes are set separately."
+        on={p.hidden} flip={() => prefs({ hidden: !p.hidden })} />
+      <Line title="Account visibility" icon="eye-outline" sub="Set the eye for each category from Accounts."
+        onPress={() => go('Accounts')} />
+      {Number(Platform.Version) >= 30 ? (
+        <Toggle title="Device lock"
+          sub="Use your Android PIN, pattern or password when starting Alivra. The ledger and backups remain unencrypted."
+          on={p.lock}
+          flip={() => {
+            if (p.lock || isSecure()) prefs({ lock: !p.lock });
+            else notify('Screen lock required', 'Set an Android PIN, pattern or password first.', 'warning');
+          }}
+        />
+      ) : <Label muted>Device lock requires Android 11 or newer.</Label>}
     </Card>
   );
 }
 
-export function Preferences() {
+export function Automation() {
   const confirm = useConfirm();
-  const notify = useNotice();
-  const { d, prefs } = useApp();
-  const p = d.prefs;
+  const { d, prefs, go } = useApp();
   return (
-    <>
-      <Card>
-        <Heading title="Appearance" />
-        <Choices
-          title="Theme"
-          value={p.theme}
-          options={options(['Light', 'Dark', 'System'])}
-          set={(x) => prefs({ theme: x as Prefs['theme'] })}
-        />
-        <Choices
-          title="Accent"
-          value={p.accent}
-          options={options(Object.keys(accents))}
-          set={(x) => prefs({ accent: x as Prefs['accent'] })}
-        />
-        <Toggle title="Compact spacing" on={p.compact} flip={() => prefs({ compact: !p.compact })} />
-      </Card>
-      <Order group="widgets" />
-      <Order group="tabs" />
-      <Card>
-        <Heading title="Privacy & security" />
-        <Toggle title="Hide Home amounts" on={p.hidden} flip={() => prefs({ hidden: !p.hidden })} />
-        {Number(Platform.Version) >= 30 ? (
-          <Toggle
-            title="Device lock"
-            sub="Ask for your Android PIN, pattern or password on cold launch. This does not encrypt the database."
-            on={p.lock}
-            flip={() => {
-              if (p.lock || isSecure()) prefs({ lock: !p.lock });
-              else
-                notify('Screen lock required', 'Set an Android PIN, pattern or password first.', 'warning');
-            }}
-          />
-        ) : (
-          <Label muted>Device lock requires Android 11 or newer.</Label>
-        )}
-      </Card>
-      <Card>
-        <Heading title="Financial automation" />
-        <Toggle
-          title="Automatic posting"
-          sub="Post all due occurrences when opening the app, including overdue ones."
-          on={p.auto}
-          flip={() =>
-            p.auto
-              ? prefs({ auto: false })
-              : confirm(
-                  'Enable automatic posting?',
-                  'This will record all missed payments for active schedules.',
-                  () => prefs({ auto: true }),
-                  'Enable',
-                  'warning',
-                )
-          }
-        />
-      </Card>
-    </>
+    <Card>
+      <Line title="Recurring transactions" icon="calendar-sync-outline" onPress={() => go('Recurring')} />
+      <Toggle title="Automatic posting"
+        sub="Post all due occurrences when opening the app, including overdue ones."
+        on={d.prefs.auto}
+        flip={() =>
+          d.prefs.auto ? prefs({ auto: false }) : confirm(
+            'Enable automatic posting?',
+            'This will record all missed payments for active schedules.',
+            () => prefs({ auto: true }),
+            'Enable',
+            'warning',
+          )
+        }
+      />
+    </Card>
   );
 }
 

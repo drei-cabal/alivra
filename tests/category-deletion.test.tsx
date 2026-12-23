@@ -5,7 +5,7 @@ import { DialogHost, DialogProvider } from '../src/screens/dialogs';
 import { Context, palette } from '../src/screens/ui';
 import { balance, hasDue, post, report, spent } from '../src/ledger/finance';
 import { deleteCategory, validateChange } from '../src/ledger/balances';
-import { decode, empty, entry } from '../src/ledger/model';
+import { decode, empty, entry, type Data } from '../src/ledger/model';
 import { backup, restore } from '../src/ledger/exchange';
 import { initialize } from '../src/ledger/database';
 import { load, save } from '../src/ledger/storage';
@@ -126,13 +126,62 @@ it('uses the themed confirmation for category deletion and hides legacy archive 
   );
   expect(screen.queryByText(/^Archiv/)).toBeNull();
   expect(screen.queryByText('Historic')).toBeNull();
-  await fireEvent.press(screen.getAllByText('Delete')[0]!);
+  expect(screen.queryByText('Delete')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Actions for Home'));
+  await fireEvent.press(screen.getByText('Delete'));
   let dialog = within(screen.getByTestId('alivra-dialog'));
   expect(dialog.getByText('Delete Home and its subcategories?')).toBeTruthy();
   await fireEvent.press(dialog.getByText('Cancel'));
   expect(change).not.toHaveBeenCalled();
-  await fireEvent.press(screen.getAllByText('Delete')[0]!);
+  await fireEvent.press(screen.getByText('Delete'));
   dialog = within(screen.getByTestId('alivra-dialog'));
   await fireEvent.press(dialog.getByText('Delete'));
   await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
+});
+
+it('keeps controls outside the list, filters categories, and reorders only the filtered slots', async () => {
+  const d = fixture();
+  const historic = d.categories[2]!;
+  d.categories.push(
+    { ...historic, id: 4, name: 'Salary', type: 'income', position: 2, archived: 0 },
+    { ...historic, id: 5, name: 'Refund', type: 'income', position: 4, archived: 0 },
+  );
+  d.categories[1]!.position = 3;
+  const t = palette(d.prefs, false, 320, 1.3);
+  const edit = jest.fn();
+  const change = jest.fn(async (update: (draft: Data) => void) => {
+    update(d);
+    return true;
+  });
+  await render(
+    <DialogProvider>
+      <Context.Provider value={{
+        d, t, today: day, busy: false, motion: false, go: jest.fn(), edit, change, prefs: jest.fn(),
+      }}>
+        <Categories />
+      </Context.Provider>
+    </DialogProvider>,
+  );
+  const toolbar = within(screen.getByTestId('category-toolbar'));
+  expect(within(screen.getByTestId('category-list')).queryByLabelText('Search categories')).toBeNull();
+  await fireEvent.press(toolbar.getByLabelText('Add Category'));
+  expect(edit).toHaveBeenCalledWith({ table: 'categories' });
+  await fireEvent.press(screen.getByLabelText('Income'));
+  expect(screen.queryByText('Power')).toBeNull();
+  expect(screen.getByText('Salary')).toBeTruthy();
+  await fireEvent.changeText(toolbar.getByLabelText('Search categories'), ' sal ');
+  expect(screen.queryByText('Refund')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Actions for Salary'));
+  expect(screen.getByText('Clear search to reorder categories.')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Move Salary down'));
+  expect(change).not.toHaveBeenCalled();
+  await fireEvent.changeText(toolbar.getByLabelText('Search categories'), '');
+  await fireEvent.press(screen.getByLabelText('Actions for Salary'));
+  await fireEvent.press(screen.getByText('Edit'));
+  expect(edit).toHaveBeenLastCalledWith({ table: 'categories', id: 4 });
+  await fireEvent.press(screen.getByLabelText('Move Salary down'));
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(d.categories.filter((row) => !row.archived).sort((a, b) => a.position - b.position).map((row) => row.id))
+    .toEqual([1, 5, 2, 4]);
+  expect(historic.position).toBe(3);
 });

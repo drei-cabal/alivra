@@ -5,9 +5,109 @@ import { View } from 'react-native';
 import { range } from '../ledger/calendar';
 import { position } from '../ledger/balances';
 import { loanTotals, recentEntries, report } from '../ledger/finance';
+import { pesos } from '../ledger/money';
 import { Activity } from './activity';
-import { Progress, Schedule, schedules } from './plans';
+import { displayDate } from './display';
+import { loanRouteIds, Progress, Schedule, schedules } from './plans';
 import { Card, Heading, Label, Line, Money, s, SymbolIcon, Tap, useApp } from './ui';
+
+function MonthlyActivity({
+  income,
+  expense,
+  net,
+}: Pick<ReturnType<typeof report>, 'income' | 'expense' | 'net'>) {
+  const { d, t, go } = useApp();
+  const hidden = d.prefs.hidden;
+  const stack =
+    t.width / t.fontScale < 340 ||
+    (!hidden && Math.max(pesos(income).length, pesos(expense).length) > 11);
+  const result = net > 0 ? 'Surplus' : net < 0 ? 'Deficit' : 'Balanced';
+  return (
+    <Card>
+      <Heading title="This month" action="Analytics" onPress={() => go('Analytics')} />
+      <View style={stack ? { gap: 8 } : { flexDirection: 'row', gap: 8 }}>
+        {([
+          ['Income', income, 'arrow-bottom-left', t.good],
+          ['Spending', expense, 'arrow-top-right', t.bad],
+        ] as const).map(([label, amount, icon, color]) => (
+          <View
+            key={label}
+            style={[
+              !stack && s.grow,
+              { gap: 4, padding: t.gap, borderRadius: 12, backgroundColor: color + '12' },
+            ]}
+          >
+            <View style={s.row}>
+              <SymbolIcon name={icon} size={18} color={color} />
+              <Label muted size={14} style={{ flexShrink: 1 }}>
+                {label}
+              </Label>
+            </View>
+            <Money value={amount} size={19} />
+          </View>
+        ))}
+      </View>
+      <View style={{ height: 1, backgroundColor: t.line }} />
+      <Line title="Income less spending" sub={hidden ? undefined : result}>
+        <Money value={net} color={net < 0 ? t.bad : net > 0 ? t.good : t.text} />
+      </Line>
+    </Card>
+  );
+}
+
+function Obligations({
+  debts,
+  payLater,
+  receivables,
+}: Pick<ReturnType<typeof loanTotals>, 'debts' | 'payLater' | 'receivables'>) {
+  const { d, t, go } = useApp();
+  const rows = ([
+    ['Borrowed outstanding', debts, 'hand-coin-outline', t.bad, 'Loans', loanRouteIds.borrow],
+    ['PayLater outstanding', payLater, 'credit-card-clock-outline', t.warning, 'PayLater', undefined],
+    ['Owed to you', receivables, 'cash-clock', t.good, 'Loans', loanRouteIds.lend],
+  ] as const).filter(([, amount]) => amount !== 0);
+  return (
+    <Card style={{ gap: 4 }}>
+      <Heading title="Loans & PayLater" />
+      {rows.map(([title, amount, icon, tone, page, filter], index) => {
+        const stack =
+          t.width / t.fontScale < 340 ||
+          (!d.prefs.hidden && (amount === null || pesos(amount).length > 11));
+        return (
+          <Tap
+            key={title}
+            onPress={() => go(page, filter)}
+            style={{
+              paddingVertical: 7,
+              borderTopWidth: index ? 1 : 0,
+              borderTopColor: t.line,
+              gap: 4,
+            }}
+          >
+            <View style={s.row}>
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 11,
+                  backgroundColor: tone + '12',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <SymbolIcon name={icon} size={18} color={tone} />
+              </View>
+              <Label style={s.grow}>{title}</Label>
+              {!stack && <Money value={amount} />}
+              <SymbolIcon name="chevron-right" size={18} color={t.muted} />
+            </View>
+            {stack && <Money value={amount} />}
+          </Tap>
+        );
+      })}
+    </Card>
+  );
+}
 
 export function Home() {
   const { d, t, today, go, prefs, busy } = useApp();
@@ -15,8 +115,6 @@ export function Home() {
   const { actual, held, available } = position(d, today);
   const { debts, receivables, payLater } = loanTotals(d, today);
   const { income, expense, net } = report(d, range('month', today)[0], today);
-  const stackMonth =
-    t.width / t.fontScale < 330 || (!p.hidden && (income >= 100000000 || expense >= 100000000));
   const recent = p.disabled.includes('Recent') ? [] : recentEntries(d, today);
   const deliveries = d.parcels
     .filter((row) => deliveryReminder(row, today))
@@ -77,58 +175,9 @@ export function Home() {
               </Card>
             );
           case 'Obligations':
-            return (
-              <Card key={w} style={{ gap: 4 }}>
-                <Heading title="Loans & PayLater" />
-                {debts !== 0 && (
-                  <Line title="Borrowed outstanding" onPress={() => go('Loans')}>
-                    <Money value={debts} />
-                  </Line>
-                )}
-                {payLater !== 0 && (
-                  <Line title="PayLater outstanding" onPress={() => go('PayLater')}>
-                    <Money value={payLater} />
-                  </Line>
-                )}
-                {receivables !== 0 && (
-                  <Line title="Owed to you" onPress={() => go('Loans')}>
-                    <Money value={receivables} />
-                  </Line>
-                )}
-              </Card>
-            );
+            return <Obligations key={w} debts={debts} payLater={payLater} receivables={receivables} />;
           case 'Cash flow':
-            return (
-              <Card key={w}>
-                <Heading title="This month" action="Analytics" onPress={() => go('Analytics')} />
-                <View style={stackMonth ? { gap: 12 } : s.wrap}>
-                  {(
-                    [
-                      ['Income', income],
-                      ['Spent', expense],
-                    ] as const
-                  ).map(([text, n], i) => (
-                    <View key={text} style={stackMonth ? { gap: 4 } : [s.grow, { gap: 8, minWidth: 120 }]}>
-                      <View style={s.row}>
-                        <SymbolIcon
-                          name={i ? 'arrow-top-right' : 'arrow-bottom-left'}
-                          size={18}
-                          color={i ? t.bad : t.good}
-                        />
-                        <Label style={{ flexShrink: 1 }} muted size={14}>
-                          {text}
-                        </Label>
-                      </View>
-                      <Money value={n} size={19} />
-                    </View>
-                  ))}
-                </View>
-                <View style={{ height: 1, backgroundColor: t.line }} />
-                <Line title="Income less spending">
-                  <Money value={net} color={net < 0 ? t.bad : t.good} />
-                </Line>
-              </Card>
-            );
+            return <MonthlyActivity key={w} income={income} expense={expense} net={net} />;
           case 'Recent':
             return (
               <Card key={w}>
@@ -149,7 +198,7 @@ export function Home() {
                     key={'parcel' + row.id}
                     icon="package-variant-closed"
                     title={row.name}
-                    sub={deliveryReminder(row, today) + ' · ' + row.expected}
+                    sub={deliveryReminder(row, today) + ' · ' + displayDate(row.expected, p.dateFormat)}
                     onPress={() => go('Parcel', row.id)}
                   />
                 ))}
