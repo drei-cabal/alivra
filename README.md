@@ -16,7 +16,14 @@ Open **Releases** and select a version. Download the signed APK and its checksum
 
 To update, save a private backup under **More → Data → Save backup** and install the newer signed APK over the existing app. Uninstalling can erase your records. Restoring a full backup replaces the current ledger. Check the preview before confirming.
 
-## What's new in 1.5.0
+## What's new in 1.5.1
+
+- Appearance groups theme and accent, font and layout, and date and time. Font and date selectors open in themed sheets. The clock defaults to 12-hour and keeps existing explicit choices.
+- Parcels separate active and completed orders. Completion requires delivery and full settlement. Deleting a tracker keeps recorded payments and linked PayLater obligations.
+- Clear Older History hides records in a confirmed date range and protects the most recent 30 calendar days. Undo is available during the current session. Cleared records remain accessible through Show cleared records.
+- Shared spacing and typography are more compact. About lists open-source licenses with offline notices and links to official project sites.
+
+## Earlier changes in 1.5.0
 
 - Find the new Settings hub in More. Customize appearance, the dashboard and navigation, and open privacy, automation and backup controls.
 - Choose among five offline fonts and set date and time display formats. Reset appearance, dashboard and navigation independently.

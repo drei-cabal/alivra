@@ -1,27 +1,20 @@
-import { displayDate, displayTime } from './display';
-import { fontNames, presetStyle } from './typography';
+export { Appearance } from './appearance';
 import { isSecure } from '../../modules/device-credential';
 import React from 'react';
 import { useConfirm, useNotice } from './dialogs';
-import { Platform, Text, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { Directory, File } from 'expo-file-system';
 import { balanceWarnings } from '../ledger/balances';
-import { dateFormats, defaults, empty, fontPresets, Prefs, timeFormats } from '../ledger/model';
+import { empty } from '../ledger/model';
 import { backup, fromCsv, restore, toCsv } from '../ledger/exchange';
 import {
-  accents,
   Action,
   Card,
-  Choices,
   Glyph,
   Heading,
   Label,
   Line,
-  options,
   Page,
-  s,
-  SymbolIcon,
-  Tap,
   useApp,
 } from './ui';
 
@@ -84,70 +77,6 @@ function Toggle({ title, on, flip, sub }: { title: string; on: boolean; flip: ()
     </Line>
   );
 }
-export function Appearance() {
-  const { d, prefs, t, today } = useApp();
-  const confirm = useConfirm();
-  const p = d.prefs;
-  const exampleTime = new Date(2020, 0, 1, 15, 45);
-  return (
-    <>
-      <Card style={{ backgroundColor: t.tint }}>
-        <Heading title="Appearance preview" />
-        <Label bold size={24}>₱1,234.56</Label>
-        <Label>{displayDate(today, p.dateFormat, true)} · {displayTime(exampleTime, p.timeFormat)}</Label>
-      </Card>
-      <Card>
-        <Choices title="Theme" value={p.theme} options={options(['Light', 'Dark', 'System'])}
-          set={(x) => prefs({ theme: x as Prefs['theme'] })} />
-        <Choices title="Accent" value={p.accent} options={options(Object.keys(accents))}
-          set={(x) => prefs({ accent: x as Prefs['accent'] })} />
-        <Choices title="Density" value={p.compact ? 'Compact' : 'Balanced'}
-          options={options(['Balanced', 'Compact'])} set={(x) => prefs({ compact: x === 'Compact' })} />
-      </Card>
-      <Card>
-        <Heading title="Font" />
-        {fontPresets.map((font) => {
-          const selected = (p.font ?? 'Default') === font;
-          return (
-            <Tap key={font} label={font + ' font, ' + (font === 'Formal' ? 'based on ' : '') + fontNames[font]}
-              role="radio" selected={selected}
-              onPress={() => prefs({ font: font === 'Default' ? undefined : font })}
-              style={{ padding: t.gap, gap: 4, borderWidth: 1, borderRadius: 14,
-                borderColor: selected ? t.accent : t.line, backgroundColor: selected ? t.tint : t.card }}>
-              <View style={s.between}>
-                <Text style={{ fontSize: 19, color: t.text, flexShrink: 1, ...presetStyle(font, true) }}>
-                  {font === 'Formal' ? font : font + ' · ' + fontNames[font]}
-                </Text>
-                {selected && <SymbolIcon name="check" />}
-              </View>
-              {font === 'Formal' && <Label size={13} muted>Based on Source Sans 3</Label>}
-              <Text style={{ fontSize: 16, color: t.text, ...presetStyle(font) }}>
-                {'₱1,234.56 · Your monthly activity'}
-              </Text>
-            </Tap>
-          );
-        })}
-      </Card>
-      <Card>
-        <Choices title="Date display" value={p.dateFormat ?? 'System'} options={dateFormats.map(
-          (format) => [format, format + ' · ' + displayDate(today, format)],
-        )} set={(x) => prefs({ dateFormat: x === 'System' ? undefined : x as Prefs['dateFormat'] })} />
-        <Choices title="Time display" value={p.timeFormat ?? 'System'} options={timeFormats.map(
-          (format) => [format, format + ' · ' + displayTime(exampleTime, format)],
-        )} set={(x) => prefs({ timeFormat: x === 'System' ? undefined : x as Prefs['timeFormat'] })} />
-        <Label muted>Time format applies where a time is available. Ledger entries store calendar dates.</Label>
-      </Card>
-      <Action title="Reset appearance" icon="restore" onPress={() => confirm(
-        'Reset appearance?', 'Restore the default theme, accent, font, density and date and time formats.',
-        () => prefs({
-          theme: defaults.theme, accent: defaults.accent, compact: defaults.compact,
-          font: undefined, dateFormat: undefined, timeFormat: undefined,
-        }), 'Reset', 'warning',
-      )} />
-    </>
-  );
-}
-
 export function Privacy() {
   const notify = useNotice();
   const { d, prefs, go } = useApp();

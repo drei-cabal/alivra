@@ -6,6 +6,7 @@ import { validate } from './finance';
 
 import { ledgerSchema } from './schema';
 import { validateChange } from './balances';
+import { historyViewSchema, retainHistoryKeys, saveHistoryKeys } from './historyView';
 
 const ledgerColumns = `
 ALTER TABLE ledger ADD COLUMN category_id INTEGER REFERENCES categories(id);
@@ -109,6 +110,7 @@ PRAGMA user_version=2;
 `;
 
 export const migration6 = `
+${historyViewSchema}
 CREATE TABLE parcels(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
   centavos INTEGER NOT NULL CHECK(centavos > 0), expected TEXT NOT NULL,
@@ -168,7 +170,9 @@ async function writeRows(db: SQLiteDatabase, key: Table, rows: Row[], prior?: Ro
 
 // The provider owns a single serialized writer. Identifiers come exclusively
 // from the compiled schema. Replacement and validation share a transaction.
-export async function save(db: SQLiteDatabase, input: unknown, prior?: Data) {
+export async function save(
+  db: SQLiteDatabase, input: unknown, prior?: Data, hiddenHistory?: ReadonlySet<string>,
+) {
   const data = decode(input);
   if (prior) {
     logSavings(prior, data);
@@ -187,6 +191,10 @@ export async function save(db: SQLiteDatabase, input: unknown, prior?: Data) {
     }
     for (const key of keys) await writeRows(db, key, data[key], prior?.[key]);
     await db.runAsync('INSERT OR REPLACE INTO preferences(id,value) VALUES(1,?)', JSON.stringify(data.prefs));
+    if (hiddenHistory?.size) {
+      const retained = prior ? retainHistoryKeys(hiddenHistory, prior, data) : new Set<string>();
+      if (retained.size !== hiddenHistory.size) await saveHistoryKeys(db, retained);
+    }
     const broken = await db.getFirstAsync('PRAGMA foreign_key_check');
     requireThat(!broken, 'Broken database relationship.');
     if (!prior) {

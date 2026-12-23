@@ -40,8 +40,9 @@ it('leaves existing schemas intact and refuses newer versions', async () => {
   };
   await initialize(db as unknown as SQLiteDatabase);
   await expect(initialize(db as unknown as SQLiteDatabase)).rejects.toThrow('Unsupported');
-  expect(db.execAsync).toHaveBeenCalledTimes(2);
-  expect(db.execAsync).not.toHaveBeenCalledWith(expect.stringContaining('CREATE TABLE'));
+  expect(db.execAsync).toHaveBeenCalledTimes(3);
+  const tableDefinitions = db.execAsync.mock.calls.flat().filter((sql) => String(sql).includes('CREATE TABLE'));
+  expect(tableDefinitions).toEqual([expect.stringContaining('CREATE TABLE IF NOT EXISTS history_view')]);
 });
 
 it('runs first launch and restart against a real SQLite engine', async () => {

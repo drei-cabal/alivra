@@ -13,7 +13,7 @@ import {
 import { position, availableFunds, balanceWarnings, deleteAccount } from '../ledger/balances';
 import { total } from '../ledger/finance';
 import { nextId, type Prefs } from '../ledger/model';
-import { Action, Card, Field, Label, Line, Money, SymbolIcon, Tap, s, useApp } from './ui';
+import { Action, Card, Field, Label, Line, Money, SymbolIcon, Tap, s, typeSize, useApp } from './ui';
 
 export function LibraryEditor({ setDragging }: { setDragging: (active: boolean) => void }) {
   const confirm = useConfirm();
@@ -354,7 +354,7 @@ export function AccountLibrary() {
   return (
     <View style={{ flex: 1, paddingHorizontal: 16, gap: t.gap }}>
       <View style={[s.row, { paddingTop: t.gap, gap: 4 }]}>
-        <Label header size={26} bold style={s.grow}>
+        <Label header size={typeSize.screen} bold style={s.grow}>
           Accounts
         </Label>
         <Tap

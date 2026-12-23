@@ -7,13 +7,13 @@ import { loanTotals, nextDue, outstanding, post, saved, spent } from '../ledger/
 import { Action, Card, Choices, Field, Heading, Label, Line, Meter, Money, s, useApp, Page, Glyph } from './ui';
 import { Activity } from './activity';
 import { DividedList } from './planRows';
-import { deliveryReminder } from '../ledger/commerce';
+import { deliveryReminder, parcelStatus } from '../ledger/commerce';
 import { displayDate } from './display';
 
 export function PlanMenu() {
   const { go, d, today } = useApp();
-  const incoming = d.parcels.filter((p) => p.status !== 'Delivered');
-  const reminders = incoming.filter((p) => deliveryReminder(p, today)).length;
+  const activeParcels = d.parcels.filter((parcel) => !parcelStatus(d, parcel, today).complete);
+  const reminders = activeParcels.filter((parcel) => deliveryReminder(parcel, today)).length;
   const groups: [string, [Page, Glyph, number, string][]][] = [
     [
       'Financial planning',
@@ -41,8 +41,8 @@ export function PlanMenu() {
         [
           'Parcels',
           'package-variant-closed',
-          incoming.length,
-          reminders ? 'Delivery reminders · ' + reminders : 'Incoming orders',
+          activeParcels.length,
+          reminders ? 'Delivery reminders · ' + reminders : 'Track deliveries and payments',
         ],
         ['Shopping', 'cart-outline', d.carts.filter((c) => !c.ledger_id).length, 'Open carts and receipts'],
       ],

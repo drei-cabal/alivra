@@ -1,9 +1,11 @@
 import { render, screen, fireEvent, within } from '@testing-library/react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { position } from '../src/ledger/balances';
-import { checkout, deleteCart, removeItem, saveItem, startCart } from '../src/ledger/commerce';
+import { checkout, deleteCart, deleteParcel, parcelStatus, payParcel, removeItem, saveItem, saveParcel, startCart } from '../src/ledger/commerce';
+import { outstanding, report } from '../src/ledger/finance';
 import { initialize } from '../src/ledger/database';
-import { localDay } from '../src/ledger/calendar';
+import { advance, localDay } from '../src/ledger/calendar';
+import { backup, restore } from '../src/ledger/exchange';
 import { historyRows } from '../src/ledger/history';
 import { load, save } from '../src/ledger/storage';
 import { entry } from '../src/ledger/model';
@@ -174,6 +176,8 @@ it('keeps delivery independent of payments, searches by platform and prevents re
   expect(await screen.findByText('Paid')).toBeTruthy();
   expect(screen.queryByText('Record payment')).toBeNull();
   await press('Back');
+  expect(screen.queryByText('Lamp')).toBeNull();
+  await tap('Completed');
   await input('Search parcels', 'absent');
   expect(screen.queryByText('Lamp')).toBeNull();
   await input('Search parcels', 'MaRk');
@@ -182,6 +186,14 @@ it('keeps delivery independent of payments, searches by platform and prevents re
   const saved = await load(mockDb);
   expect(saved.ledger).toHaveLength(2);
   expect(saved.ledger[1]).toMatchObject({ kind: 'expense', centavos: 5000, parcel_id: 1 });
+  await tap('Edit');
+  await tap('Shipped');
+  await tap('Save parcel');
+  await press('Back');
+  expect(await screen.findByText('No matching parcels.')).toBeTruthy();
+  await tap('Active');
+  expect(await screen.findByText('Lamp')).toBeTruthy();
+  expect(screen.getByLabelText('Search parcels')).toHaveDisplayValue('MaRk');
 });
 
 it('links a PayLater purchase and settles through the parcel without duplicate spending', async () => {
@@ -243,4 +255,93 @@ it('shows scheduled payments without offering to pay the same amount twice', asy
   expect(await screen.findByText('Unpaid')).toBeTruthy();
   expect(screen.getByText(/Scheduled payments/)).toBeTruthy();
   expect(screen.queryByText('Record payment')).toBeNull();
+});
+
+it('classifies delivered parcels by their effective payment state and reopens them after corrections', async () => {
+  const d = await load(mockDb);
+  const today = localDay();
+  const tomorrow = advance(today, 'day', 1);
+  const parcel = { name: 'Lamp', platform: 'Market', centavos: 2500, expected: today, status: 'Delivered' as const };
+  const direct = saveParcel(d, { ...parcel, debt_id: null, prepaid: 0 });
+  payParcel(d, direct, 1, 1, 500, today, 2500);
+  payParcel(d, direct, 1, 1, 2000, tomorrow, 2000);
+  const paid = d.parcels[0]!;
+  expect(parcelStatus(d, paid, today)).toMatchObject({ complete: false, remaining: 2000 });
+  expect(parcelStatus(d, paid, tomorrow)).toMatchObject({ complete: true, remaining: 0 });
+  d.ledger.at(-1)!.centavos -= 1;
+  expect(parcelStatus(d, paid, tomorrow)).toMatchObject({ complete: false, remaining: 1 });
+  saveParcel(d, { ...parcel, name: 'Prepaid', debt_id: null, prepaid: 1 });
+  expect(parcelStatus(d, d.parcels[1]!, today).complete).toBe(true);
+  d.debts.push({ id: 1, name: 'Future purchase', side: 'borrow', due: tomorrow, provider: 'Flex' });
+  d.ledger.push(entry({ id: 4, day: tomorrow, kind: 'purchase', centavos: 2500, account_id: null, debt_id: 1 }));
+  const linked = saveParcel(d, { ...parcel, name: 'Future purchase', debt_id: 1, prepaid: 0 });
+  payParcel(d, linked, 1, null, 2500, tomorrow, 2500);
+  const future = d.parcels[2]!;
+  expect(parcelStatus(d, future, today)).toMatchObject({ complete: false, remaining: 0, upcoming: tomorrow });
+  expect(parcelStatus(d, future, tomorrow)).toMatchObject({ complete: true, remaining: 0 });
+  d.ledger.pop();
+  expect(parcelStatus(d, future, tomorrow)).toMatchObject({ complete: false, remaining: 2500 });
+});
+
+it('deletes either tab’s tracker without reversing direct payments or linked PayLater obligations', async () => {
+  const d = await load(mockDb);
+  const today = localDay();
+  const base = { platform: 'Store', expected: today, status: 'Delivered' as const, prepaid: 0 as const };
+  const complete = saveParcel(d, { ...base, name: 'Paid rice', centavos: 1500, debt_id: null });
+  payParcel(d, complete, 1, 1, 1500, today, 1500);
+  d.debts.push({ id: 1, name: 'PayLater kettle', provider: 'Flex', side: 'borrow', due: today });
+  d.ledger.push(entry({ id: 3, day: today, kind: 'purchase', centavos: 3000, debt_id: 1, account_id: null }));
+  const active = saveParcel(d, { ...base, name: 'Kettle delivery', centavos: 3000, debt_id: 1 });
+  payParcel(d, active, 1, null, 1000, today, 3000);
+  const before = await save(mockDb, d);
+
+  await render(<Workspace />);
+  await press('Plans');
+  await tap('Parcels · 1');
+  await tap('Completed');
+  await tap('Paid rice');
+  await tap('Delete parcel');
+  expect(await screen.findByText('Delete parcel?')).toBeTruthy();
+  await tap('Cancel');
+  expect(await load(mockDb)).toEqual(before);
+  await tap('Delete parcel');
+  await tap('Delete');
+  expect(await screen.findByText('No completed parcels.')).toBeTruthy();
+  await tap('Active');
+  await tap('Kettle delivery');
+  await tap('Delete parcel');
+  await tap('Delete');
+  expect(await screen.findByText('No active parcels.')).toBeTruthy();
+
+  const after = await load(mockDb);
+  expect(after.parcels).toEqual([]);
+  expect(after.ledger).toEqual(before.ledger.map((row) =>
+    row.parcel_id === complete ? { ...row, parcel_id: null } : row));
+  expect(after.debts).toEqual(before.debts);
+  expect(restore(backup(after))).toEqual(after);
+  expect(position(after, today)).toEqual(position(before, today));
+  expect(position(after, today).cash.get(1)).toBe(7500);
+  expect(report(after, today, today)).toEqual(report(before, today, today));
+  expect(outstanding(after, 1, today)).toBe(2000);
+  const history = historyRows(after);
+  expect(history.filter((row) => row.kind === 'expense')).toHaveLength(1);
+  expect(history.filter((row) => row.kind === 'repay')).toHaveLength(1);
+  expect(after.corrections.map(({ label, centavos }) => [label, centavos])).toEqual([
+    ['Parcel tracking deleted · Paid rice', 0],
+    ['Parcel tracking deleted · Kettle delivery', 0],
+  ]);
+  expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('rolls back payment detachment when deleting a parcel fails', async () => {
+  const d = await load(mockDb);
+  const today = localDay();
+  const id = saveParcel(d, { name: 'Rice', platform: 'Store', centavos: 1500, expected: today,
+    status: 'Delivered', debt_id: null, prepaid: 0 });
+  payParcel(d, id, 1, 1, 1500, today, 1500);
+  const before = await save(mockDb, d);
+  deleteParcel(d, id);
+  sql.exec("CREATE TRIGGER fail_parcel BEFORE DELETE ON parcels BEGIN SELECT RAISE(ABORT, 'Delete failed'); END");
+  await expect(save(mockDb, d, before)).rejects.toThrow('Delete failed');
+  expect(await load(mockDb)).toEqual(before);
 });

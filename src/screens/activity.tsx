@@ -7,6 +7,8 @@ import { useConfirm } from './dialogs';
 import { accountMasked } from './library';
 import { DateField } from './dateField';
 import { historyRows } from '../ledger/history';
+import { historyKey, protectedHistoryStart } from '../ledger/historyView';
+import { HistoryClear, HistoryVisibilityContext } from './historyClear';
 import { reservations } from '../ledger/savings';
 import type { Data, Entry } from '../ledger/model';
 import { range, validDay } from '../ledger/calendar';
@@ -84,7 +86,11 @@ export function Activity({
 }
 
 export function History({ account }: { account?: number }) {
-  const { d, t, edit, motion } = useApp();
+  const { d, t, edit, motion, today } = useApp();
+  const visibility = React.useContext(HistoryVisibilityContext);
+  const hiddenHistory = visibility?.hidden;
+  const [clearing, openClear] = useState(false);
+  const [showingCleared, setShowingCleared] = useState(false);
   const inset = useSafeAreaInsets();
   const [q, search] = useState(''),
     [kind, setKind] = useState(''),
@@ -127,10 +133,12 @@ export function History({ account }: { account?: number }) {
   }
   const rows = React.useMemo(() => {
     const term = q.trim().toLowerCase();
+    const cutoff = protectedHistoryStart(today);
     const receipts = new Map(d.carts.filter((c) => c.ledger_id).map((c) => [c.ledger_id, c.id]));
     return historyRows(d)
       .filter((e) => {
         if (
+          (!showingCleared && e.day < cutoff && hiddenHistory?.has(historyKey(e))) ||
           (kind && e.kind !== kind) ||
           (filter && e.account_id !== +filter && e.destination_id !== +filter) ||
           (category && e.category_id !== +category) ||
@@ -165,12 +173,22 @@ export function History({ account }: { account?: number }) {
           ? Math.abs(b.centavos) - Math.abs(a.centavos)
           : (b.day.localeCompare(a.day) || b.id - a.id) * (sort === 'Newest' ? 1 : -1),
       );
-  }, [d, q, kind, filter, category, start, end, sort]);
+  }, [d, q, kind, filter, category, start, end, sort, today, hiddenHistory, showingCleared]);
+  const clearButton = visibility && (
+    <Tap
+      label="Clear Older History"
+      style={{ width: 48, alignItems: 'center', backgroundColor: t.tint, borderRadius: 12 }}
+      onPress={() => openClear(true)}
+    >
+      <SymbolIcon name="calendar-remove-outline" />
+    </Tap>
+  );
   return (
     <>
       {narrow ? (
         <View testID="history-toolbar" style={s.row}>
           <Field inline title="Search" placeholder="Search" value={q} set={search} />
+          {clearButton}
           <Tap
             label="Filters & sort"
             style={{ width: 48, alignItems: 'center', backgroundColor: t.tint, borderRadius: 12 }}
@@ -191,10 +209,13 @@ export function History({ account }: { account?: number }) {
           <Field title="Search" value={q} set={search} placeholder="Note, category, tag or account" />
           <View style={[s.between, { flexWrap: 'wrap' }]}>
             <Action title="Filters & sort" icon="tune" onPress={() => toggle(true)} />
+            {clearButton}
             <Action title="New entry" primary icon="plus" onPress={newEntry} />
           </View>
         </>
       )}
+      {clearing && <HistoryClear close={() => openClear(false)} showing={showingCleared}
+        setShowing={setShowingCleared} />}
       {show && (
         <Modal
           visible

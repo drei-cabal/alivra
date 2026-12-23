@@ -9,7 +9,7 @@ import { pesos } from '../ledger/money';
 import { Activity } from './activity';
 import { displayDate } from './display';
 import { loanRouteIds, Progress, Schedule, schedules } from './plans';
-import { Card, Heading, Label, Line, Money, s, SymbolIcon, Tap, useApp } from './ui';
+import { Card, Heading, Label, Line, Money, s, SymbolIcon, Tap, typeSize, useApp } from './ui';
 
 function MonthlyActivity({
   income,
@@ -148,7 +148,7 @@ export function Home() {
                     <SymbolIcon name={p.hidden ? 'eye-off-outline' : 'eye-outline'} />
                   </Tap>
                 </View>
-                <Money value={actual} size={34} />
+                <Money value={actual} size={typeSize.balance} />
                 {held !== 0 && (
                   <>
                     <Line title="Reserved for goals">

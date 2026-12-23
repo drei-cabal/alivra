@@ -3,7 +3,7 @@ import { Keyboard, Modal, Pressable, ScrollView, Text, View } from 'react-native
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { palette } from './ui';
 
-type Tone = 'error' | 'warning' | 'success' | 'danger';
+type Tone = 'error' | 'warning' | 'success' | 'danger' | 'info';
 type Notice = {
   title: string;
   message: string;
@@ -81,12 +81,7 @@ export function DialogHost({ t, motion }: { t: ReturnType<typeof palette>; motio
   const insets = useSafeAreaInsets();
   const notice = queue[0];
   if (!notice) return null;
-  const tone =
-    notice.tone === 'success'
-      ? t.good
-      : notice.tone === 'danger' || notice.tone === 'error'
-        ? t.bad
-        : t.warning;
+  const tone = { info: t.accent, success: t.good, danger: t.bad, error: t.bad, warning: t.warning }[notice.tone];
   function button(label: string, accept: boolean) {
     return (
       <Pressable

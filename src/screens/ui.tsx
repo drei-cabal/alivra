@@ -19,6 +19,14 @@ import { pesos } from '../ledger/money';
 import { presetStyle } from './typography';
 
 export type TabName = (typeof tabs)[number];
+export const typeSize = {
+  body: 15,
+  caption: 13,
+  section: 17,
+  screen: 24,
+  balance: 30,
+} as const;
+
 export const nav: Record<TabName, Glyph> = {
   Home: 'home-variant-outline',
   History: 'format-list-bulleted',
@@ -64,8 +72,8 @@ export function palette(p: Prefs, dark: boolean, width = 384, fontScale = 1) {
           accent: ink,
           on: '#FFFFFF',
         }),
-    gap: p.compact ? 8 : 12,
-    pad: p.compact ? 12 : 16,
+    gap: p.compact ? 6 : 10,
+    pad: p.compact ? 10 : 14,
     width,
     fontScale,
     dark,
@@ -127,7 +135,7 @@ export function Label({
   lines,
   header,
   muted = false,
-  size = 15,
+  size = typeSize.body,
   bold = false,
   color,
   style,
@@ -173,7 +181,7 @@ export function Tap({
   style?: ViewStyle;
   selected?: boolean;
   disabled?: boolean;
-  role?: 'button' | 'radio';
+  role?: 'button' | 'radio' | 'tab';
 }) {
   return (
     <Pressable
@@ -198,7 +206,7 @@ export function Card({ children, tinted, style }: Kids & { tinted?: boolean; sty
     <View
       style={[
         {
-          borderRadius: 16,
+          borderRadius: 14,
           gap: t.gap,
           backgroundColor: tinted ? t.tint : t.card,
           padding: t.pad,
@@ -239,12 +247,12 @@ export function Action({
         borderRadius: 12,
         ...(disabled ? { opacity: 1, borderWidth: 1, borderColor: t.muted } : {}),
         backgroundColor: disabled ? t.card : primary ? t.accent : danger ? t.card : t.tint,
-        paddingHorizontal: 14,
-        paddingVertical: 9,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
       }}
     >
       {icon && <SymbolIcon name={icon} color={color} size={20} />}
-      <Label bold color={color} style={{ flexShrink: 1 }}>
+      <Label bold={primary} color={color} style={{ flexShrink: 1 }}>
         {title}
       </Label>
     </Tap>
@@ -267,7 +275,7 @@ export function Money({
   const fit = Math.floor((t.width - 68) / (display.length * 0.56 * t.fontScale));
   return (
     <Label
-      bold
+      bold={size >= 19}
       size={size >= 26 ? Math.min(size, Math.max(18, fit)) : size}
       color={(hidden ?? d.prefs.hidden) ? t.muted : color}
       style={{ textAlign: size >= 26 ? 'left' : 'right', fontVariant: ['tabular-nums'], flexShrink: 1 }}
@@ -288,12 +296,12 @@ export function Heading({
   const { t } = useApp();
   return (
     <View style={s.between}>
-      <Label header size={18} bold style={s.grow}>
+      <Label header size={typeSize.section} bold style={s.grow}>
         {title}
       </Label>
       {action && onPress && (
         <Tap onPress={onPress}>
-          <Label bold size={14} color={t.accent}>
+          <Label size={14} color={t.accent}>
             {action}
           </Label>
         </Tap>
@@ -319,28 +327,28 @@ export function Line({
   const { width, fontScale } = t;
   const stack = !!children && width / fontScale < 310;
   const content = (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 3 }}>
       <View style={[s.row, { minHeight: onPress ? 48 : undefined }]}>
         {icon && (
           <View
             style={{
-              width: 40,
-              height: 40,
-              borderRadius: 15,
+              width: 36,
+              height: 36,
+              borderRadius: 12,
               backgroundColor: color ?? t.tint,
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <SymbolIcon name={icon} color={color ? 'white' : t.accent} size={21} />
+            <SymbolIcon name={icon} color={color ? 'white' : t.accent} size={20} />
           </View>
         )}
-        <View style={[s.grow, { gap: 3 }]}>
-          <Label size={16} bold>
+        <View style={[s.grow, { gap: 2 }]}>
+          <Label>
             {title}
           </Label>
           {!!sub && (
-            <Label size={13} muted>
+            <Label size={typeSize.caption} muted>
               {sub}
             </Label>
           )}
@@ -349,7 +357,7 @@ export function Line({
           (children ? (
             <View style={{ maxWidth: '50%', alignItems: 'flex-end' }}>{children}</View>
           ) : (
-            onPress && <SymbolIcon name="chevron-right" color={t.muted} />
+            onPress && <SymbolIcon name="chevron-right" color={t.muted} size={18} />
           ))}
       </View>
       {stack && <View style={{ alignItems: 'flex-end' }}>{children}</View>}
@@ -424,11 +432,11 @@ export function Field({
         keyboardType={number ? 'decimal-pad' : 'default'}
         secureTextEntry={secret}
         style={{
-          minHeight: 49,
+          minHeight: 48,
           borderWidth: 1,
           borderColor: t.muted,
-          borderRadius: 14,
-          paddingHorizontal: 14,
+          borderRadius: 12,
+          paddingHorizontal: 12,
           fontSize: 16,
           ...t.regular,
           color: t.text,

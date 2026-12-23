@@ -1,6 +1,7 @@
 import { migration2, migration3, migration4, migration5, migration6 } from './storage';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { schema, summarySql } from './schema';
+import { historyViewSchema } from './historyView';
 
 export async function initialize(db: SQLiteDatabase) {
   await db.execAsync('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
@@ -14,6 +15,7 @@ export async function initialize(db: SQLiteDatabase) {
     if (row.user_version < 4) await db.execAsync(migration4);
     if (row.user_version < 5) await db.execAsync(migration5);
     if (row.user_version < 6) await db.execAsync(migration6);
+    else await db.execAsync(historyViewSchema);
     if (row.user_version < 6 && (await db.getFirstAsync('PRAGMA foreign_key_check')))
       throw Error('Broken database relationship.');
   });

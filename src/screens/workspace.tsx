@@ -25,7 +25,10 @@ import { hasDue, postDue } from '../ledger/finance';
 import { confirmCredential, isUnlocked } from '../../modules/device-credential';
 import { localDay } from '../ledger/calendar';
 import { load, save } from '../ledger/storage';
-import { App, Context, Editor, Label, nav, Page, palette, s, SymbolIcon, TabName, Tap, useApp } from './ui';
+import { historyRows } from '../ledger/history';
+import { eligibleHistoryKeys, loadHistoryKeys, retainHistoryKeys, saveHistoryKeys } from '../ledger/historyView';
+import { HistoryVisibilityContext } from './historyClear';
+import { App, Context, Editor, Label, nav, Page, palette, s, SymbolIcon, TabName, Tap, typeSize, useApp } from './ui';
 import { Parcels, ParcelDetail, Shopping, Cart, CartFooter } from './commerce';
 import { Home } from './home';
 import { AccountLibrary, LibraryEditor } from './library';
@@ -230,7 +233,7 @@ function PageContent({
     >
       <StatusBar barStyle={t.dark ? 'light-content' : 'dark-content'} />
       {page !== 'Accounts' && (
-        <View style={[s.row, { paddingHorizontal: 16, paddingVertical: 8, minHeight: 60 }]}>
+        <View style={[s.row, { paddingHorizontal: 16, paddingVertical: 6, minHeight: 56 }]}>
           {!(page in nav) && (
             <Tap label="Back" style={{ width: 48 }} onPress={back}>
               <SymbolIcon name="arrow-left" />
@@ -242,7 +245,7 @@ function PageContent({
                 {displayDate(today, d.prefs.dateFormat, true)}
               </Label>
             )}
-            <Label size={26} bold header>
+            <Label size={typeSize.screen} bold header>
               {page === 'Home' ? 'Overview' : page}
             </Label>
           </View>
@@ -258,7 +261,7 @@ function PageContent({
         <ScrollView
           scrollEnabled={!dragging}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 16, gap: t.pad, paddingBottom: 24 }}
+          contentContainerStyle={{ paddingHorizontal: 16, gap: t.gap, paddingBottom: 24 }}
         >
           {page === 'Manage Categories' ? (
             <LibraryEditor setDragging={setDragging} />
@@ -425,12 +428,20 @@ function LedgerWorkspace() {
   const current = useRef<Data | undefined>(undefined),
     writing = useRef(false),
     authenticating = useRef(false);
+  const [hiddenHistory, setHiddenHistory] = useState<ReadonlySet<string>>(() => new Set());
+  const historyKeys = useRef<ReadonlySet<string>>(hiddenHistory);
+  const [sessionClears, setSessionClears] = useState<ReadonlySet<string>>(() => new Set());
+  function applyHistoryKeys(keys: ReadonlySet<string>) {
+    historyKeys.current = keys;
+    setHiddenHistory(keys);
+  }
   useEffect(() => {
     let active = true;
-    load(db).then(
-      (d) => {
+    load(db).then(async (d) => ({ d, hidden: await loadHistoryKeys(db) })).then(
+      ({ d, hidden }) => {
         if (active) {
           current.current = d;
+          applyHistoryKeys(hidden);
           setData(d);
           const needsUnlock = d.prefs.lock && !isUnlocked();
           lock(needsUnlock);
@@ -488,7 +499,15 @@ function LedgerWorkspace() {
         const before = current.current;
         const draft = decode(replace ?? before);
         fn(draft);
-        const result = await save(db, draft, replace ? undefined : before);
+        const hidden = historyKeys.current;
+        const result = await save(db, draft, replace ? undefined : before, hidden);
+        if (hidden.size) {
+          const retained = replace ? new Set<string>() : retainHistoryKeys(hidden, before, result);
+          if (retained.size !== hidden.size) {
+            applyHistoryKeys(retained);
+            setSessionClears((previous) => new Set([...previous].filter((key) => retained.has(key))));
+          }
+        }
         current.current = result;
         setData(result);
         if (replace) go('Home');
@@ -514,6 +533,38 @@ function LedgerWorkspace() {
       authenticating.current = false;
     }
   }, []);
+  async function updateHistory(selection?: { from: string; through: string; preview: string[] }) {
+    if (writing.current || !current.current) {
+      notify('History is busy', 'Try again after the current save finishes.', 'warning');
+      return;
+    }
+    const hidden = new Set(historyKeys.current);
+    const keys = selection
+      ? eligibleHistoryKeys(historyRows(current.current), hidden, localDay(), selection.from, selection.through)
+      : [...sessionClears];
+    if (selection && (keys.length !== selection.preview.length ||
+        keys.some((key, index) => key !== selection.preview[index]))) {
+      notify('Preview changed', 'Review the date range again before clearing.', 'warning');
+      return;
+    }
+    if (!keys.length) return;
+    for (const key of keys) {
+      if (selection) hidden.add(key);
+      else hidden.delete(key);
+    }
+    writing.current = true;
+    setBusy(true);
+    try {
+      await saveHistoryKeys(db, hidden);
+      applyHistoryKeys(hidden);
+      setSessionClears(selection ? new Set([...sessionClears, ...keys]) : new Set());
+    } catch {
+      notify('Could not update History', 'Your History view stayed the same.');
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
   const [resume, wake] = useState(0);
   useEffect(() => {
     const state = AppState.addEventListener('change', (v) => {
@@ -607,7 +658,14 @@ function LedgerWorkspace() {
   return (
     <Context.Provider value={app}>
       <SaveContext.Provider value={saved}>
-        <Frame page={page} account={account} back={back} loanScope={loanScope} />
+        <HistoryVisibilityContext.Provider value={{
+          hidden: hiddenHistory,
+          canUndo: sessionClears.size > 0,
+          clear: (from, through, preview) => void updateHistory({ from, through, preview }),
+          undo: () => void updateHistory(),
+        }}>
+          <Frame page={page} account={account} back={back} loanScope={loanScope} />
+        </HistoryVisibilityContext.Provider>
       </SaveContext.Provider>
       {editor && <Sheet key={editor.table + editor.id} editor={editor} />}
       <DialogHost t={t} motion={motion} />

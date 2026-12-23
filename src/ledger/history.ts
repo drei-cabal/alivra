@@ -24,12 +24,18 @@ export function logCorrections(before: Data, after: Data, day = localDay()) {
   const entries = new Map(after.ledger.map((e) => [e.id, e]));
   const oldLoans = new Map(before.debts.map((d) => [d.id, d]));
   const loans = new Map(after.debts.map((d) => [d.id, d]));
+  const parcelIds = new Set(after.parcels.map((parcel) => parcel.id));
+  const deletedParcels = before.parcels.filter((parcel) => !parcelIds.has(parcel.id));
+  const detached = new Set(deletedParcels.map((parcel) => parcel.id));
   for (const old of before.ledger) {
     const row = entries.get(old.id);
     const debt = old.debt_id ? oldLoans.get(old.debt_id) : undefined;
     const principal = debt && ['purchase', 'borrow', 'lend'].includes(old.kind);
     const metadata = principal && !same(debt, loans.get(debt.id));
-    if (!metadata && row && same(old, row)) continue;
+    const comparable = old.parcel_id !== null && detached.has(old.parcel_id) && row?.parcel_id === null
+      ? { ...old, parcel_id: null }
+      : old;
+    if (!metadata && row && same(comparable, row)) continue;
     const source = before.accounts.find((a) => a.id === old.account_id)?.name;
     const destination = before.accounts.find((a) => a.id === old.destination_id)?.name;
     const title = [old.kind, debt?.name || old.note, source, destination, old.day]
@@ -69,6 +75,8 @@ export function logCorrections(before: Data, after: Data, day = localDay()) {
   for (const category of after.categories)
     if (category.archived && categories.get(category.id)?.archived === 0)
       add('Category deleted · ' + category.name, 0, null, null);
+  for (const parcel of deletedParcels)
+    add('Parcel tracking deleted · ' + parcel.name, 0, null, null);
 }
 
 export function historyRows(d: Data) {

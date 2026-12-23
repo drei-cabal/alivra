@@ -18,16 +18,22 @@ export function parcelPayments(d: Data, p: Parcel) {
   );
 }
 
+function unpaidAmount(d: Data, p: Parcel, through?: string) {
+  if (p.prepaid) return 0;
+  return parcelPayments(d, p).reduce((n, e) => (through && e.day > through ? n : n - e.centavos), p.centavos);
+}
+
+export function parcelStatus(d: Data, p: Parcel, today: string) {
+  const upcoming = p.debt_id
+    ? d.ledger.find((e) => e.debt_id === p.debt_id && e.kind === 'purchase' && e.day > today)?.day
+    : undefined;
+  const remaining = upcoming ? 0 : unpaidAmount(d, p, today);
+  return { upcoming, remaining, complete: p.status === 'Delivered' && !upcoming && remaining === 0 };
+}
+
 // Omit the date only for the payment cap, which includes future payments.
 export function parcelRemaining(d: Data, p: Parcel, through?: string) {
-  if (p.prepaid) return 0;
-  if (
-    through &&
-    p.debt_id &&
-    d.ledger.some((e) => e.debt_id === p.debt_id && e.kind === 'purchase' && e.day > through)
-  )
-    return 0;
-  return parcelPayments(d, p).reduce((n, e) => (through && e.day > through ? n : n - e.centavos), p.centavos);
+  return through ? parcelStatus(d, p, through).remaining : unpaidAmount(d, p);
 }
 
 export function saveParcel(d: Data, row: Omit<Parcel, 'id'>, id?: number) {
@@ -45,6 +51,15 @@ export function saveParcel(d: Data, row: Omit<Parcel, 'id'>, id?: number) {
   if (old) Object.assign(old, p);
   else d.parcels.push(p);
   return p.id;
+}
+
+export function deleteParcel(d: Data, id: number) {
+  requireThat(d.parcels.some((parcel) => parcel.id === id), 'Parcel no longer available.');
+  // Direct payments are still expenses. Detach their tracker reference before deleting it.
+  for (const payment of d.ledger) {
+    if (payment.parcel_id === id) payment.parcel_id = null;
+  }
+  d.parcels = d.parcels.filter((parcel) => parcel.id !== id);
 }
 
 function paymentSource(d: Data, account: number, category: number | null, day: string) {

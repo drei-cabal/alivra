@@ -1,8 +1,9 @@
 import Constants from 'expo-constants';
 import React, { useState } from 'react';
-import { Image, Pressable, View } from 'react-native';
+import { Image, Linking, Pressable, View } from 'react-native';
 import notices from '../../assets/about-notices.json';
-import { Card, Glyph, Heading, Label, s, SymbolIcon, useApp } from './ui';
+import { useNotice } from './dialogs';
+import { Card, Glyph, Heading, Label, s, SymbolIcon, Tap, useApp } from './ui';
 
 // Historical summaries follow the public notes at github.com/drei-cabal/alivra/releases.
 const releases = [
@@ -53,6 +54,53 @@ function Disclosure({ title, icon, children }: {
   );
 }
 
+function OpenSourceLicenses() {
+  const { t } = useApp();
+  const notify = useNotice();
+  const entries = notices.flatMap(({ license, text, sources }) =>
+    sources.map(({ name, url }) => ({ name, url, license, text })),
+  );
+
+  async function openSource(url: string) {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      notify('Could not open the official site', 'You can still read the full license in Alivra.');
+    }
+  }
+
+  return (
+    <Card style={{ gap: 4 }}>
+      <Heading title="Open-source licenses" />
+      <Label muted size={13}>Select a component to read its license offline. The link opens the official site.</Label>
+      {entries.map(({ name, url, license, text }, index) => (
+        <View key={name} style={[s.row, { borderTopWidth: index ? 1 : 0, borderColor: t.line }]}>
+          <Tap
+            label={'Read ' + name + ' license, ' + license}
+            style={{ ...s.grow, paddingVertical: 6, gap: 2 }}
+            onPress={() => notify(name + ' · ' + license, text, 'info')}
+          >
+            <Label>{name}</Label>
+            <Label muted size={13}>{license}</Label>
+          </Tap>
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel={'Visit ' + name + ' official site'}
+            accessibilityHint="Opens in your browser"
+            onPress={() => void openSource(url)}
+            style={({ pressed }) => ({
+              minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center',
+              borderRadius: 12, backgroundColor: pressed ? t.tint : undefined,
+            })}
+          >
+            <SymbolIcon name="open-in-new" size={19} />
+          </Pressable>
+        </View>
+      ))}
+    </Card>
+  );
+}
+
 export function About() {
   const { t } = useApp();
   // Our standalone build packages this manifest from the same Expo configuration as Android.
@@ -92,20 +140,8 @@ export function About() {
             ))}
           </Disclosure>
         </View>
-        <View style={{ borderTopWidth: 1, borderColor: t.line }}>
-          <Disclosure title="Open-source licenses" icon="license">
-            <Label muted>Fonts and libraries used by Alivra. Open a notice to read its license offline.</Label>
-            {notices.map(({ title, license, text }) => (
-              <View key={title} style={{ borderTopWidth: 1, borderColor: t.line }}>
-                <Disclosure title={title}>
-                  <Label bold>{license}</Label>
-                  <Label>{text}</Label>
-                </Disclosure>
-              </View>
-            ))}
-          </Disclosure>
-        </View>
       </Card>
+      <OpenSourceLicenses />
     </>
   );
 }

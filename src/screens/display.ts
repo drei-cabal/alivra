@@ -13,10 +13,14 @@ export function displayDate(day: string, format?: Prefs['dateFormat'], long = fa
   return (format === 'MMM D, YYYY' ? shortDate : long ? systemHeading : systemDate).format(local);
 }
 
+export function effectiveTimeFormat(format?: Prefs['timeFormat']) {
+  return format === '24-hour' ? '24-hour' : '12-hour';
+}
+
 export function displayTime(instant: Date, format?: Prefs['timeFormat']) {
   return instant.toLocaleTimeString(undefined, {
     hour: 'numeric',
     minute: '2-digit',
-    ...(format && format !== 'System' ? { hourCycle: format === '12-hour' ? 'h12' : 'h23' } : {}),
+    hourCycle: effectiveTimeFormat(format) === '24-hour' ? 'h23' : 'h12',
   });
 }

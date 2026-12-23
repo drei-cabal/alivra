@@ -7,9 +7,11 @@ import {
   cartTotal,
   checkout,
   deleteCart,
+  deleteParcel,
   deliveryReminder,
   parcelPayments,
   parcelRemaining,
+  parcelStatus,
   payParcel,
   removeItem,
   saveItem,
@@ -26,7 +28,7 @@ import { DateField, useGuardedClose } from './dateField';
 import { Activity } from './activity';
 import { useConfirm } from './dialogs';
 import { DividedList } from './planRows';
-import { Action, Card, Choices, Field, Heading, Label, Line, Money, s, useApp } from './ui';
+import { Action, Card, Choices, Field, Heading, Label, Line, Money, s, Tap, useApp } from './ui';
 
 type FormProps = { close: () => void };
 type Item = Data['items'][number];
@@ -354,13 +356,9 @@ function ParcelForm({ parcel, close }: FormProps & { parcel?: Parcel }) {
 }
 
 function paymentState(d: Data, p: Parcel, today: string) {
-  const purchase = p.debt_id
-    ? d.ledger.find((e) => e.debt_id === p.debt_id && e.kind === 'purchase')
-    : undefined;
-  const upcoming = purchase && purchase.day > today;
-  const remaining = parcelRemaining(d, p, today);
+  const { upcoming, remaining, complete } = parcelStatus(d, p, today);
   const status = upcoming
-    ? 'Upcoming purchase · ' + displayDate(purchase.day, d.prefs.dateFormat)
+    ? 'Upcoming purchase · ' + displayDate(upcoming, d.prefs.dateFormat)
     : p.prepaid
       ? 'Paid elsewhere'
       : !remaining
@@ -368,30 +366,51 @@ function paymentState(d: Data, p: Parcel, today: string) {
         : remaining === p.centavos
           ? 'Unpaid'
           : 'Partly paid';
-  return { remaining, status, upcoming };
+  return { remaining, status, upcoming, complete };
 }
 
 export function Parcels() {
-  const { d, go, today } = useApp();
+  const { d, go, today, t } = useApp();
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
+  const [group, setGroup] = useState<'Active' | 'Completed'>('Active');
   const rows = d.parcels
     .filter((p) =>
       [p.name, p.platform, p.status].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
     )
+    .map((p) => ({ parcel: p, ...paymentState(d, p, today) }))
+    .filter(({ complete }) => complete === (group === 'Completed'))
     .sort(
-      (a, b) =>
-        Number(a.status === 'Delivered') - Number(b.status === 'Delivered') ||
-        a.expected.localeCompare(b.expected),
+      ({ parcel: a }, { parcel: b }) =>
+        group === 'Completed' ? b.expected.localeCompare(a.expected)
+          : Number(a.status === 'Delivered') - Number(b.status === 'Delivered') ||
+            a.expected.localeCompare(b.expected),
     );
   return (
     <>
       <Action primary title="New parcel" icon="plus" onPress={() => setCreating(true)} />
       <Field title="Search parcels" value={query} set={setQuery} placeholder="Product, platform or status" />
+      <View accessibilityRole="tablist" style={s.row}>
+        {(['Active', 'Completed'] as const).map((tab) => (
+          <Tap key={tab} role="tab" selected={tab === group} onPress={() => setGroup(tab)} style={{
+            ...s.grow,
+            alignItems: 'center',
+            paddingHorizontal: 6,
+            paddingVertical: 4,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: tab === group ? t.accent : t.line,
+            backgroundColor: tab === group ? t.tint : t.card,
+          }}>
+            <Label color={tab === group ? t.accent : t.text} bold={tab === group} style={{ textAlign: 'center' }}>
+              {tab}
+            </Label>
+          </Tap>
+        ))}
+      </View>
       <DividedList>
-        {!rows.length && <Label muted>{query ? 'No matching parcels.' : 'No parcels yet.'}</Label>}
-        {rows.map((p) => {
-          const { remaining, status } = paymentState(d, p, today);
+        {!rows.length && <Label muted>{query.trim() ? 'No matching parcels.' : 'No ' + group.toLowerCase() + ' parcels.'}</Label>}
+        {rows.map(({ parcel: p, remaining, status }) => {
           const reminder = deliveryReminder(p, today);
           const eta = p.status === 'Delivered' ? '' : displayDate(p.expected, d.prefs.dateFormat);
           return (
@@ -421,7 +440,8 @@ export function Parcels() {
 }
 
 export function ParcelDetail({ id }: { id: number }) {
-  const { d, today, t } = useApp();
+  const { d, today, t, busy, change, go } = useApp();
+  const confirm = useConfirm();
   const [form, setForm] = useState<'edit' | 'pay' | null>(null);
   const parcel = d.parcels.find((p) => p.id === id);
   if (!parcel) return null;
@@ -462,6 +482,11 @@ export function ParcelDetail({ id }: { id: number }) {
           <Activity key={e.id} row={e} />
         ))}
       </DividedList>
+      <Action title="Delete parcel" icon="trash-can-outline" danger disabled={busy} onPress={() => confirm(
+        'Delete parcel?',
+        'Remove tracking for ' + parcel.name + '? Recorded payments and linked PayLater balances will stay in your ledger.',
+        async () => { if (await change((draft) => deleteParcel(draft, id))) go('Parcels'); },
+      )} />
       {form === 'edit' && <ParcelForm parcel={parcel} close={close} />}
       {form === 'pay' && <PaymentForm parcel={parcel} total={payable} close={close} />}
     </>

@@ -1,4 +1,7 @@
+import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { DialogHost, DialogProvider } from '../src/screens/dialogs';
+import { HistoryVisibilityContext } from '../src/screens/historyClear';
 import { History, Analytics, Activity } from '../src/screens/activity';
 import { App, Context, palette } from '../src/screens/ui';
 import { empty, entry } from '../src/ledger/model';
@@ -189,4 +192,47 @@ it('hides the combined report, recent postings and changed amounts without hidin
   );
   expect(screen.queryByText('₱123.45')).toBeNull();
   expect(screen.getByText('₱2.00')).toBeTruthy();
+});
+it('previews clearing dates across filters and hides records only after confirmation', async () => {
+  const app = fixture();
+  app.today = '2027-01-15';
+  function Boundary() {
+    const [hidden, setHidden] = React.useState(new Set<string>());
+    return (
+      <DialogProvider>
+        <Context.Provider value={app}>
+          <HistoryVisibilityContext.Provider value={{
+            hidden, canUndo: hidden.size > 0,
+            clear: (_from: string, _through: string, keys: string[]) => setHidden(new Set(keys)),
+            undo: () => setHidden(new Set()),
+          }}>
+            <History />
+            <DialogHost t={app.t} motion={false} />
+          </HistoryVisibilityContext.Provider>
+        </Context.Provider>
+      </DialogProvider>
+    );
+  }
+  await render(<Boundary />);
+  await fireEvent.changeText(screen.getByLabelText('Search'), 'Coffee');
+  await fireEvent.press(screen.getByLabelText('Clear Older History'));
+  await fireEvent.changeText(screen.getByLabelText('Clear from'), '2026-12-01');
+  await fireEvent.changeText(screen.getByLabelText('Clear through'), '2027-01-01');
+  expect(screen.getByText('Choose an end date before 2026-12-17.')).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText('Clear through'), '2026-12-02');
+  expect(screen.getByText('2 records to hide from History')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Review clear'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Clear History' }));
+  expect(await screen.findByText('No matching records')).toBeTruthy();
+  expect(app.d.ledger).toHaveLength(3);
+  await fireEvent.press(screen.getByLabelText('Clear Older History'));
+  await fireEvent.press(screen.getByText('Show cleared records'));
+  await fireEvent.press(await screen.findByText('Coffee'));
+  expect(app.edit).toHaveBeenCalledWith({ table: 'ledger', id: 1 });
+  await fireEvent.press(screen.getByLabelText('Clear Older History'));
+  await fireEvent.press(screen.getByText('Hide cleared records'));
+  expect(await screen.findByText('No matching records')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Clear Older History'));
+  await fireEvent.press(screen.getByText('Undo clear this session'));
+  expect(await screen.findByText('Coffee')).toBeTruthy();
 });
